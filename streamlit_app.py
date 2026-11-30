@@ -142,6 +142,7 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
             entry_date = datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S")
         
         payload = {
+            "action": "add",
             "item": item,
             "amount": amount,
             "category": category,
@@ -150,6 +151,7 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
             "sender": st.session_state.user.capitalize()
         }
         requests.post(WEB_APP_URL, json=payload, timeout=10)
+        st.cache_data.clear()
         send_whatsapp_auto(f"✅ *AI Entry Added*\n📝 Item: {item}\n💰 Amt: ₹{amount}")
         return f"Success: {item} - ₹{amount} ({type}) on {entry_date}"
     except Exception as e:
@@ -166,6 +168,7 @@ def add_multiple_entries(entries_list):
             entry_date = entry.get('date', datetime.now(GST).strftime('%Y-%m-%d %H:%M:%S'))
 
             payload = {
+                "action": "add",
                 "item": item,
                 "amount": amount,
                 "category": category,
@@ -176,11 +179,62 @@ def add_multiple_entries(entries_list):
             requests.post(WEB_APP_URL, json=payload, timeout=10)
             results.append(f'{item} - ₹{amount}')
 
+        st.cache_data.clear()
         summary_text = '\n'.join([f'• {r}' for r in results])
         send_whatsapp_auto(f'✅ *AI Multi-Entries Added*\n{summary_text}')
         return f'Success: Added {len(results)} items.'
     except Exception as e:
         return f'Error: {str(e)}'
+
+def get_expense_summary(period="today", keyword=None):
+    try:
+        current_df = load_data()
+        if current_df.empty:
+            return "Sheet is empty."
+        valid_df = current_df.dropna(subset=['Date']).copy()
+        now_gst = datetime.now(GST)
+
+        if period == "today":
+            sub = valid_df[valid_df['Date'].dt.strftime('%Y-%m-%d') == now_gst.strftime('%Y-%m-%d')]
+        elif period == "month":
+            sub = valid_df[(valid_df['Date'].dt.year == now_gst.year) & (valid_df['Date'].dt.month == now_gst.month)]
+        else:
+            sub = valid_df
+
+        if keyword:
+            sub = sub[sub['Item'].astype(str).str.lower().str.contains(str(keyword).lower(), na=False)]
+
+        debit_sum = sub['Debit'].sum()
+        credit_sum = sub['Credit'].sum()
+        recent = sub.tail(5)[['Date', 'Item', 'Debit', 'Credit']].to_dict(orient="records")
+        return json.dumps({
+            "period": period,
+            "keyword": keyword,
+            "total_debit": float(debit_sum),
+            "total_credit": float(credit_sum),
+            "count": int(len(sub)),
+            "recent_entries": [{k: str(v) for k, v in r.items()} for r in recent]
+        }, ensure_ascii=False)
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+def update_last_entry(item=None, amount=None, type="Debit"):
+    try:
+        payload = {"action": "update_last", "item": item, "amount": amount, "type": type}
+        res = requests.post(WEB_APP_URL, json=payload, timeout=10)
+        st.cache_data.clear()
+        return f"Success: {res.text}"
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+def delete_last_entry():
+    try:
+        payload = {"action": "delete_last"}
+        res = requests.post(WEB_APP_URL, json=payload, timeout=10)
+        st.cache_data.clear()
+        return f"Success: {res.text}"
+    except Exception as e:
+        return f"Error: {str(e)}"
 
 tools = [
     {
@@ -195,7 +249,7 @@ tools = [
                     "amount": {"type": "number"},
                     "category": {"type": "string", "description": "Food, Shop, Fish, Travel, Rent, Others"},
                     "type": {"type": "string", "enum": ["Debit", "Credit"]},
-                    "date": {"type": "string", "description": "YYYY-MM-DD HH:MM:SS format. Calculate based on today."}
+                    "date": {"type": "string", "description": "YYYY-MM-DD HH:MM:SS format."}
                 },
                 "required": ["item", "amount"]
             }
@@ -205,7 +259,7 @@ tools = [
         "type": "function",
         "function": {
             "name": "add_multiple_entries",
-            "description": "Add multiple expenses or incomes extracted from a sentence to Google Sheet only after user confirmation.",
+            "description": "Add multiple expenses or incomes to Google Sheet only after user confirmation.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -216,15 +270,56 @@ tools = [
                             "properties": {
                                 "item": {"type": "string"},
                                 "amount": {"type": "number"},
-                                "category": {"type": "string", "description": "Food, Shop, Fish, Travel, Rent, Others"},
+                                "category": {"type": "string"},
                                 "type": {"type": "string", "enum": ["Debit", "Credit"]},
-                                "date": {"type": "string", "description": "YYYY-MM-DD HH:MM:SS format."}
+                                "date": {"type": "string"}
                             },
                             "required": ["item", "amount"]
                         }
                     }
                 },
                 "required": ["entries_list"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_expense_summary",
+            "description": "Read expenses and credits from Google Sheet for today, month, or all time, optionally filtered by keyword.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "period": {"type": "string", "enum": ["today", "month", "all"]},
+                    "keyword": {"type": "string"}
+                },
+                "required": ["period"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_last_entry",
+            "description": "Update the last entry in Google Sheet after user confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item": {"type": "string"},
+                    "amount": {"type": "number"},
+                    "type": {"type": "string", "enum": ["Debit", "Credit"]}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_last_entry",
+            "description": "Delete the last entry in Google Sheet after user confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {}
             }
         }
     }
@@ -310,6 +405,7 @@ else:
                 try:
                     am = float(am_str.strip().replace(',', ''))
                     payload = {
+                        "action": "add",
                         "item": it,
                         "amount": am,
                         "category": cat,
@@ -318,6 +414,7 @@ else:
                         "sender": st.session_state.user.capitalize()
                     }
                     requests.post(WEB_APP_URL, json=payload, timeout=10)
+                    st.cache_data.clear()
                     send_whatsapp_auto(f"✅ *Paichi Entry*\n📝 {it}\n💰 ₹{am}")
                     st.success("Saved! ✅"); st.rerun()
                 except Exception as e: 
@@ -438,12 +535,12 @@ else:
                     system_instruction = f"""
 നീ ഒരു ഫിനാൻസ് AI അസിസ്റ്റന്റാണ്.
 സമയം: {gst_now} (GST). ബാലൻസ്: {bal} Rs.
-തുക ഉണ്ടെങ്കിൽ ഉടൻ ടൂൾ വിളിക്കാതെ, എൻട്രി ചേർക്കണോ എന്ന് കൺഫർമേഷൻ ചോദിക്കുക (ഉദാ: "petrool 200 Rs എൻട്രി ഇടട്ടെ?").
-യൂസർ സമ്മതിച്ചാൽ (ശരി / yes / അതെ) മാത്രം 'add_new_entry' അല്ലെങ്കിൽ 'add_multiple_entries' ടൂൾ ഉപയോഗിച്ച് ചേർക്കുക; വേണ്ട / no എന്ന് പറഞ്ഞാൽ റദ്ദാക്കുക.
-തുക പറഞ്ഞിട്ടില്ലെങ്കിൽ കാറ്റഗറിയും തീയതിയും ചോദിക്കരുത്; "തുക എത്രയാണ്?" എന്ന് മാത്രം ഒറ്റ വരിയിൽ ചോദിക്കുക.
+ചെലവ്/വരവ് ചേർക്കാനും അവസാന എൻട്രി മാറ്റാനും/ഡിലീറ്റ് ചെയ്യാനും മുൻപ് കൺഫർമേഷൻ ചോദിക്കുക; യൂസർ സമ്മതിച്ചാൽ (ശരി / yes / അതെ) മാത്രം ടൂൾ വിളിക്കുക; വേണ്ട / no എന്ന് പറഞ്ഞാൽ റദ്ദാക്കുക.
+തുക പറഞ്ഞിട്ടില്ലെങ്കിൽ "തുക എത്രയാണ്?" എന്ന് മാത്രം ഒറ്റ വരിയിൽ ചോദിക്കുക.
+കണക്കുകൾ അറിയാൻ 'get_expense_summary' ടൂൾ ഉപയോഗിക്കുക.
 """
                     
-                    messages_for_api = [{"role": "system", "content": system_instruction}] + [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-4:]]
+                    messages_for_api = [{"role": "system", "content": system_instruction}] + [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-6:]]
 
                     response = client.chat.completions.create(
                         model="openai/gpt-oss-120b", 
@@ -459,10 +556,10 @@ else:
 
                     if response_message.tool_calls:
                         for tool_call in response_message.tool_calls:
-                            
-                            # 1. സിംഗിൾ എൻട്രി
-                            if tool_call.function.name == 'add_new_entry':
-                                args = json.loads(tool_call.function.arguments)
+                            fname = tool_call.function.name
+                            args = json.loads(tool_call.function.arguments or "{}")
+
+                            if fname == 'add_new_entry':
                                 result = add_new_entry(
                                     item=args.get("item"), amount=args.get("amount"), 
                                     category=args.get("category", "Others"), type=args.get("type", "Debit"),
@@ -472,17 +569,51 @@ else:
                                     ai_reply = f"✅ {args.get('item')}-ന് {args.get('amount')} Rs ഞാൻ എൻട്രി ഇട്ടു!"
                                     entry_saved = True
                                 else: ai_reply = f"❌ {result}"
-                            
-                            # 2. മൾട്ടി-എൻട്രി
-                            elif tool_call.function.name == 'add_multiple_entries':
-                                args = json.loads(tool_call.function.arguments)
+
+                            elif fname == 'add_multiple_entries':
                                 result = add_multiple_entries(entries_list=args.get('entries_list', []))
                                 if 'Success' in result:
                                     ai_reply = '✅ പറഞ്ഞ എല്ലാ എൻട്രികളും വിജയകരമായി ഗൂഗിൾ ഷീറ്റിൽ ചേർത്തു!'
                                     entry_saved = True
                                 else:
                                     ai_reply = f'❌ {result}'
-                    
+
+                            elif fname == 'get_expense_summary':
+                                summary_json = get_expense_summary(
+                                    period=args.get("period", "today"),
+                                    keyword=args.get("keyword")
+                                )
+                                follow_messages = messages_for_api + [
+                                    {"role": "assistant", "content": None, "tool_calls": [tool_call.model_dump()]},
+                                    {"role": "tool", "tool_call_id": tool_call.id, "content": summary_json}
+                                ]
+                                second_res = client.chat.completions.create(
+                                    model="openai/gpt-oss-120b",
+                                    messages=follow_messages,
+                                    max_tokens=1024
+                                )
+                                ai_reply = second_res.choices[0].message.content or "വിവരങ്ങൾ ലഭിച്ചു."
+
+                            elif fname == 'update_last_entry':
+                                result = update_last_entry(
+                                    item=args.get("item"),
+                                    amount=args.get("amount"),
+                                    type=args.get("type", "Debit")
+                                )
+                                if "Success" in result:
+                                    ai_reply = "✅ അവസാന എൻട്രി അപ്ഡേറ്റ് ചെയ്തു!"
+                                    entry_saved = True
+                                else:
+                                    ai_reply = f"❌ {result}"
+
+                            elif fname == 'delete_last_entry':
+                                result = delete_last_entry()
+                                if "Success" in result:
+                                    ai_reply = "🗑️ അവസാന എൻട്രി ഡിലീറ്റ് ചെയ്തു!"
+                                    entry_saved = True
+                                else:
+                                    ai_reply = f"❌ {result}"
+
                     elif response_message.content:
                         ai_reply = response_message.content
                     else:
