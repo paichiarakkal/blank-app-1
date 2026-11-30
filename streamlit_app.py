@@ -187,7 +187,7 @@ tools = [
         "type": "function",
         "function": {
             "name": "add_new_entry",
-            "description": "Add a single expense or income to Google Sheet.",
+            "description": "Add a single expense or income to Google Sheet only after user confirmation.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -205,7 +205,7 @@ tools = [
         "type": "function",
         "function": {
             "name": "add_multiple_entries",
-            "description": "Add multiple expenses or incomes extracted from a sentence to Google Sheet.",
+            "description": "Add multiple expenses or incomes extracted from a sentence to Google Sheet only after user confirmation.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -438,10 +438,12 @@ else:
                     system_instruction = f"""
 നീ ഒരു ഫിനാൻസ് AI അസിസ്റ്റന്റാണ്.
 സമയം: {gst_now} (GST). ബാലൻസ്: {bal} Rs.
-ചെലവ് ചേർക്കാൻ 'add_new_entry' ടൂളും, ഒന്നിലധികം എൻട്രികൾക്ക് 'add_multiple_entries' ടൂളും ഉപയോഗിക്കുക.
+തുക ഉണ്ടെങ്കിൽ ഉടൻ ടൂൾ വിളിക്കാതെ, എൻട്രി ചേർക്കണോ എന്ന് കൺഫർമേഷൻ ചോദിക്കുക (ഉദാ: "petrool 200 Rs എൻട്രി ഇടട്ടെ?").
+യൂസർ സമ്മതിച്ചാൽ (ശരി / yes / അതെ) മാത്രം 'add_new_entry' അല്ലെങ്കിൽ 'add_multiple_entries' ടൂൾ ഉപയോഗിച്ച് ചേർക്കുക; വേണ്ട / no എന്ന് പറഞ്ഞാൽ റദ്ദാക്കുക.
+തുക പറഞ്ഞിട്ടില്ലെങ്കിൽ കാറ്റഗറിയും തീയതിയും ചോദിക്കരുത്; "തുക എത്രയാണ്?" എന്ന് മാത്രം ഒറ്റ വരിയിൽ ചോദിക്കുക.
 """
                     
-                    messages_for_api = [{"role": "system", "content": system_instruction}] + [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-2:]]
+                    messages_for_api = [{"role": "system", "content": system_instruction}] + [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-4:]]
 
                     response = client.chat.completions.create(
                         model="openai/gpt-oss-120b", 
