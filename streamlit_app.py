@@ -76,7 +76,7 @@ def send_whatsapp_auto(msg):
             client.messages.create(
                 from_='whatsapp:+14155238886',
                 body=msg,
-                to=f'whatsapp:+{971551347989}'
+                to=f'whatsapp:+{WA_PHONE}'
             )
     except Exception as e:
         pass 
@@ -85,7 +85,6 @@ def parse_mixed_dates(date_series):
     parsed = []
     for val in date_series:
         dt = pd.to_datetime(str(val).strip(), errors='coerce')
-        # സമയം നഷ്ടപ്പെടാതിരിക്കാൻ dt.replace ഉപയോഗിക്കുന്നു
         if not pd.isna(dt) and dt.year == 2026 and dt.month < 4: 
             dt = dt.replace(year=2026)
         if pd.isna(dt): 
@@ -139,7 +138,6 @@ GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
 
 def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None):
     try:
-        # GST സമയം ഉപയോഗിക്കുന്നു
         if not entry_date: 
             entry_date = datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S")
         
@@ -165,7 +163,6 @@ def add_multiple_entries(entries_list):
             amount = entry.get('amount', 0)
             category = entry.get('category', 'Others')
             entry_type = entry.get('type', 'Debit')
-            # GST സമയം ഉപയോഗിക്കുന്നു
             entry_date = entry.get('date', datetime.now(GST).strftime('%Y-%m-%d %H:%M:%S'))
 
             payload = {
@@ -436,20 +433,12 @@ else:
             with st.spinner("AI ആലോചിക്കുന്നു..."):
                 try:
                     client = Groq(api_key=GROQ_API_KEY)
-                    
-                    # AI-ക്ക് കൃത്യമായ ദുബായ് സമയം (GST) നൽകുന്നു
                     gst_now = datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S")
                     
                     system_instruction = f"""
-നീ ഒരു ഫിനാൻസ് AI അസിസ്റ്റന്റാണ്. 
-സമയം: {gst_now} (GST). ബാലൻസ്: {bal} Rs. 
-ചെലവ് ചേർക്കാൻ 'add_new_entry' എന്ന ടൂൾ ഉപയോഗിക്കുക.
-
-പ്രധാന നിർദ്ദേശങ്ങൾ:
-1. യൂസർ 'Item Amount' എന്ന രീതിയിൽ എഴുതിയാൽ (ഉദാ: 'tea 10', 'chaya 20', 'taya 10'), അത് ഒരു Debit (ചെലവ്) ആണെന്ന് കണക്കാക്കി ഉടൻ എൻട്രി ചേർക്കുക. അനാവശ്യമായ ചോദ്യങ്ങൾ ചോദിക്കരുത്.
-2. തീയതി പ്രത്യേകം പറഞ്ഞിട്ടില്ലെങ്കിൽ ഇന്നത്തെ തീയതി തന്നെ ഉപയോഗിക്കുക. 'ഇന്നലെ', 'നാളെ' എന്ന് പറഞ്ഞാൽ മാത്രം തീയതി മാറ്റുക.
-3. കാറ്റഗറി പ്രത്യേകം പറഞ്ഞിട്ടില്ലെങ്കിൽ (tea, chaya, food എന്നിവയ്ക്ക് 'Food', മറ്റുള്ളവയ്ക്ക് 'Others') നൽകുക.
-4. യൂസർ വ്യക്തമായി '10 എണ്ണം' (10 times) എന്നോ 'പത്ത് എൻട്രി' എന്നോ പറഞ്ഞാൽ മാത്രം 'add_multiple_entries' ടൂൾ ഉപയോഗിക്കുക.
+നീ ഒരു ഫിനാൻസ് AI അസിസ്റ്റന്റാണ്.
+സമയം: {gst_now} (GST). ബാലൻസ്: {bal} Rs.
+ചെലവ് ചേർക്കാൻ 'add_new_entry' ടൂളും, ഒന്നിലധികം എൻട്രികൾക്ക് 'add_multiple_entries' ടൂളും ഉപയോഗിക്കുക.
 """
                     
                     messages_for_api = [{"role": "system", "content": system_instruction}] + [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-2:]]
