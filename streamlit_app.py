@@ -412,7 +412,6 @@ if "ai_chat_key_id" not in st.session_state: st.session_state.ai_chat_key_id = 0
 if "last_voice_text" not in st.session_state: st.session_state.last_voice_text = ""
 if "last_heard_text" not in st.session_state: st.session_state.last_heard_text = ""
 if "ai_chat_history" not in st.session_state: st.session_state.ai_chat_history = []
-if "current_balance" not in st.session_state: st.session_state.current_balance = 0.0
 
 if "signup_otp" not in st.session_state: st.session_state.signup_otp = None
 if "signup_otp_email" not in st.session_state: st.session_state.signup_otp_email = ""
@@ -585,35 +584,18 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
     )
 
 def send_whatsapp_auto(msg):
-    account_sid = (st.secrets.get("TWILIO_ACCOUNT_SID", "") or "").strip()
-    auth_token = (st.secrets.get("TWILIO_AUTH_TOKEN", "") or "").strip()
-    from_wa = (st.secrets.get("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886") or "").strip()
-    wa_to_raw = (st.secrets.get("DEFAULT_WA_PHONE", WA_PHONE) or "").strip()
-
-    if not account_sid or not auth_token or not wa_to_raw:
-        return False
-
-    clean_to = wa_to_raw
-    if not clean_to.startswith("whatsapp:"):
-        clean_to = f"whatsapp:+{clean_to.lstrip('+')}"
-
-    if not from_wa.startswith("whatsapp:"):
-        from_wa = f"whatsapp:+{from_wa.lstrip('+')}"
-
     try:
-        client = Client(account_sid, auth_token)
-        client.messages.create(from_=from_wa, body=msg, to=clean_to)
-        return True
-    except Exception as e:
-        st.warning(f"⚠️ WhatsApp അയക്കാൻ കഴിഞ്ഞില്ല: {e}")
-        return False
-
-def compute_updated_balance(amount_val, entry_type) -> float:
-    base_bal = float(st.session_state.get("current_balance", 0.0) or 0.0)
-    amt_num = float(amount_val or 0.0)
-    if str(entry_type).strip().lower() == "credit":
-        return base_bal + amt_num
-    return base_bal - amt_num
+        account_sid = st.secrets.get("TWILIO_ACCOUNT_SID", "")
+        auth_token = st.secrets.get("TWILIO_AUTH_TOKEN", "")
+        from_wa = st.secrets.get("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886")
+        if account_sid and auth_token and WA_PHONE:
+            clean_to = str(WA_PHONE).strip()
+            if not clean_to.startswith("whatsapp:"):
+                clean_to = f"whatsapp:+{clean_to.lstrip('+')}"
+            client = Client(account_sid, auth_token)
+            client.messages.create(from_=from_wa, body=msg, to=clean_to)
+    except Exception:
+        pass
 
 def parse_mixed_dates(date_series):
     parsed = []
@@ -715,11 +697,9 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         eng_item = translate_to_english_label(item, "Expense")
         eng_cat = translate_to_english_label(category, "Others")
         eng_date = format_english_datetime(entry_date)
-        amt_num = float(amount or 0.0)
-        new_bal = compute_updated_balance(amt_num, type)
         payload = {
             "item": eng_item,
-            "amount": amt_num,
+            "amount": amount,
             "category": eng_cat,
             "type": type,
             "date": eng_date,
@@ -728,11 +708,8 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         if DIRECT_WEB_APP_URL:
             requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
             refresh_user_sheet_cache()
-        st.session_state.current_balance = new_bal
-        send_whatsapp_auto(
-            f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 Date: {eng_date}"
-        )
-        return True, f"Entry saved to sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{new_bal:,.2f}"
+        send_whatsapp_auto(f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amount}\n📅 Date: {eng_date}")
+        return True, f"Entry saved to sheet: {eng_item} - ₹{amount} ({type})"
     except Exception as e:
         return False, f"Failed to save to sheet: {str(e)}"
 
@@ -744,23 +721,19 @@ def add_debt_via_ai(name, type, amount, date=None):
         eng_name = translate_to_english_label(name, "Person")
         eng_type = "Lent" if "Lent" in str(type) or "കൊടുത്ത" in str(type) else "Borrowed"
         eng_date_str = " ".join(format_english_datetime(date).split(" ")[0:3])
-        amt_num = float(amount or 0.0)
-        curr_bal = float(st.session_state.get("current_balance", 0.0) or 0.0)
         payload = {
             "action": "add_debt",
             "name": eng_name,
             "type": eng_type,
-            "amount": amt_num,
+            "amount": amount,
             "date": eng_date_str,
             "sender": curr_u
         }
         if DIRECT_WEB_APP_URL:
             requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
             refresh_user_sheet_cache()
-        send_whatsapp_auto(
-            f"🤝 *AI Debt Added*\n👤 Person: {eng_name}\n📌 Type: {eng_type}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
-        )
-        return True, f"Debt saved to sheet: {eng_type} - {eng_name} - ₹{amt_num:,.2f}"
+        send_whatsapp_auto(f"🤝 *AI Debt Added*\n👤 Person: {eng_name}\n📌 Type: {eng_type}\n💰 Amt: ₹{amount}")
+        return True, f"Debt saved to sheet: {eng_type} - {eng_name} - ₹{amount}"
     except Exception as e:
         return False, f"Failed to save debt: {str(e)}"
 
@@ -902,8 +875,7 @@ else:
 
     df = load_data(DIRECT_CSV_URL, current_user=st.session_state.user, sheet_enabled=user_flags["sheet_enabled"])
     t_in, t_out = (df['Credit'].sum(), df['Debit'].sum()) if not df.empty else (0.0, 0.0)
-    bal = float(t_in - t_out)
-    st.session_state.current_balance = bal
+    bal = t_in - t_out
 
     st.sidebar.caption(f"👤 {format_display_name(st.session_state.user)}")
 
@@ -1003,7 +975,6 @@ else:
                         if not st.session_state.entry_saved_flag:
                             eng_it = translate_to_english_label(it, "Expense")
                             eng_dt = format_english_datetime()
-                            new_bal = compute_updated_balance(am, ty)
                             payload = {
                                 "item": eng_it,
                                 "amount": am,
@@ -1015,10 +986,7 @@ else:
                             if DIRECT_WEB_APP_URL:
                                 requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
                                 refresh_user_sheet_cache()
-                            st.session_state.current_balance = new_bal
-                            send_whatsapp_auto(
-                                f"✅ *Expense Entry*\n👤 User: {st.session_state.user}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 {eng_dt}"
-                            )
+                            send_whatsapp_auto(f"✅ *Expense Entry*\n👤 User: {st.session_state.user}\n📝 {eng_it}\n💰 ₹{am}\n📅 {eng_dt}")
 
                             st.session_state.entry_saved_flag = True
                             st.success("Saved! ✅")
@@ -1258,9 +1226,7 @@ else:
                             if DIRECT_WEB_APP_URL:
                                 requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
                                 refresh_user_sheet_cache()
-                            send_whatsapp_auto(
-                                f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{d_amount:,.2f}\n💳 *Available Balance: ₹{bal:,.2f}*"
-                            )
+                            send_whatsapp_auto(f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{d_amount}")
 
                             st.success("Debt saved successfully! ✅")
                             time.sleep(1)
