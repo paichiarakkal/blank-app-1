@@ -587,9 +587,13 @@ def send_whatsapp_auto(msg):
     try:
         account_sid = st.secrets.get("TWILIO_ACCOUNT_SID", "")
         auth_token = st.secrets.get("TWILIO_AUTH_TOKEN", "")
+        from_wa = st.secrets.get("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886")
         if account_sid and auth_token and WA_PHONE:
+            clean_to = str(WA_PHONE).strip()
+            if not clean_to.startswith("whatsapp:"):
+                clean_to = f"whatsapp:+{clean_to.lstrip('+')}"
             client = Client(account_sid, auth_token)
-            client.messages.create(from_='whatsapp:+14155238886', body=msg, to=f'whatsapp:+{WA_PHONE}')
+            client.messages.create(from_=from_wa, body=msg, to=clean_to)
     except Exception:
         pass
 
@@ -617,8 +621,7 @@ def filter_rows_for_user(df: pd.DataFrame, username: str) -> pd.DataFrame:
     u = (username or "").strip().lower()
     u_prefix = u.split("@", 1)[0]
     s_vals = df[sender_col].fillna("").astype(str).str.strip().str.lower()
-    matched = df[s_vals.isin([u, u_prefix, ""])].copy()
-    return matched
+    return df[s_vals.isin([u, u_prefix, ""])].copy()
 
 @st.cache_data(ttl=5)
 def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
@@ -714,7 +717,7 @@ def add_debt_via_ai(name, type, amount, date=None):
     try:
         curr_u = st.session_state.get("user", "")
         if not get_user_flags(curr_u).get("sheet_enabled", True):
-            return False, "Sheet access is currently turned off by Admin for this user."
+            return False, "Sheet access is currently turned off by Admin for this account."
         eng_name = translate_to_english_label(name, "Person")
         eng_type = "Lent" if "Lent" in str(type) or "കൊടുത്ത" in str(type) else "Borrowed"
         eng_date_str = " ".join(format_english_datetime(date).split(" ")[0:3])
