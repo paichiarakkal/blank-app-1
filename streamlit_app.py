@@ -31,7 +31,34 @@ BG_IMAGE_URL = "https://raw.githubusercontent.com/paichiarakkal/paichiarakkal/ma
 # --- TIMEZONE SETUP (GST - Dubai Time) ---
 GST = timezone(timedelta(hours=4))
 
-st_autorefresh(interval=60000, key="auto_refresh")
+st_autorefresh(interval=30000, key="auto_refresh")
+
+# --- SHARED ADMIN CONTROL STORE (Persists across sessions on server) ---
+@st.cache_resource
+def get_shared_admin_state():
+    return {
+        "user_controls": {
+            "faisal": {"ai_enabled": True, "sheet_enabled": True},
+            "shabana": {"ai_enabled": True, "sheet_enabled": True},
+        },
+        "active_users": {}  # username -> last_seen_str
+    }
+
+SHARED_STATE = get_shared_admin_state()
+
+def ensure_user_in_controls(username: str):
+    u = username.strip().lower()
+    if not u or u == "admin":
+        return
+    if u not in SHARED_STATE["user_controls"]:
+        SHARED_STATE["user_controls"][u] = {"ai_enabled": True, "sheet_enabled": True}
+
+def get_user_permissions(username: str):
+    u = username.strip().lower()
+    if u == "admin":
+        return {"ai_enabled": True, "sheet_enabled": True}
+    ensure_user_in_controls(u)
+    return SHARED_STATE["user_controls"][u]
 
 st.markdown(f"""
     <style>
@@ -67,7 +94,6 @@ if 'custom_alert_text' not in st.session_state: st.session_state.custom_alert_te
 if 'low_limit' not in st.session_state: st.session_state.low_limit = 6000
 if 'pending_action' not in st.session_state: st.session_state.pending_action = None
 if 'offline_queue' not in st.session_state: st.session_state.offline_queue = []
-if 'ai_switched_off' not in st.session_state: st.session_state.ai_switched_off = False
 
 # --- SAFETY GUARD: PROMPT INJECTION & DATA LEAK BLOCKER ---
 def check_prompt_safety(text: str):
@@ -103,7 +129,10 @@ def send_whatsapp_auto(msg):
     except Exception:
         pass
 
-def safe_sheet_post(payload: dict):
+def safe_sheet_post(payload: dict, username: str):
+    perms = get_user_permissions(username)
+    if not perms["sheet_enabled"]:
+        return False, "🚫 അഡ്മിൻ നിങ്ങളുടെ Sheet ആക്സസ് താൽക്കാലികമായി ഓഫ് ആക്കിയിരിക്കുന്നു."
     try:
         res = requests.post(WEB_APP_URL, json=payload, timeout=10)
         if res.status_code == 200:
@@ -127,21 +156,22 @@ def parse_mixed_dates(date_series):
     return pd.Series(parsed)
 
 @st.cache_data(ttl=10)
-def load_data(current_user: str = "admin"):
+def load_data(current_user: str, sheet_enabled: bool):
+    if not sheet_enabled:
+        return pd.DataFrame(), "SHEET_DISABLED"
     try:
         if not CSV_URL:
-            return pd.DataFrame()
+            return pd.DataFrame(), "NO_CSV"
         df = pd.read_csv(f"{CSV_URL}&r={random.randint(1,999)}")
         df.columns = df.columns.str.strip()
         df['Date'] = parse_mixed_dates(df['Date'])
         df['Debit'] = pd.to_numeric(df['Debit'], errors='coerce').fillna(0)
         df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0)
-        # User isolation: non-admin users only see their own rows if 'Sender' column exists
         if current_user != "admin" and 'Sender' in df.columns:
             df = df[df['Sender'].astype(str).str.strip().str.lower() == current_user.lower()]
-        return df
+        return df, "OK"
     except Exception:
-        return pd.DataFrame()
+        return pd.DataFrame(), "ERROR"
 
 def create_pdf(df):
     try:
@@ -187,7 +217,7 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         "date": entry_date,
         "sender": st.session_state.user.capitalize()
     }
-    ok, res_msg = safe_sheet_post(payload)
+    ok, res_msg = safe_sheet_post(payload, st.session_state.user)
     if ok:
         send_whatsapp_auto(f"✅ *AI Entry Added*\n📝 Item: {item}\n💰 Amt: ₹{amount}")
         return f"Success: {item} - ₹{amount} ({type}) on {entry_date}"
@@ -211,7 +241,7 @@ def add_multiple_entries(entries_list):
             "date": entry_date,
             "sender": st.session_state.user.capitalize()
         }
-        ok, res_msg = safe_sheet_post(payload)
+        ok, res_msg = safe_sheet_post(payload, st.session_state.user)
         if ok:
             results.append(f'{item} - ₹{amount}')
         else:
@@ -222,8 +252,11 @@ def add_multiple_entries(entries_list):
     return f'Success: Added {len(results)} items.'
 
 def get_expense_summary(period="today", keyword=None):
+    perms = get_user_permissions(st.session_state.user)
+    if not perms["sheet_enabled"]:
+        return "Sheet access is currently turned off by admin for this user."
     try:
-        current_df = load_data(st.session_state.user)
+        current_df, _ = load_data(st.session_state.user, True)
         if current_df.empty:
             return "Sheet is empty."
         valid_df = current_df.dropna(subset=['Date']).copy()
@@ -255,12 +288,12 @@ def get_expense_summary(period="today", keyword=None):
 
 def update_last_entry(item=None, amount=None, type="Debit"):
     payload = {"action": "update_last", "item": item, "amount": amount, "type": type}
-    ok, res_msg = safe_sheet_post(payload)
+    ok, res_msg = safe_sheet_post(payload, st.session_state.user)
     return f"Success: {res_msg}" if ok else res_msg
 
 def delete_last_entry():
     payload = {"action": "delete_last"}
-    ok, res_msg = safe_sheet_post(payload)
+    ok, res_msg = safe_sheet_post(payload, st.session_state.user)
     return f"Success: {res_msg}" if ok else res_msg
 
 tools = [
@@ -356,50 +389,85 @@ tools = [
 if not st.session_state.auth:
     st.markdown('<div class="login-card">', unsafe_allow_html=True)
     st.subheader("🔐 PAICHI EXPENSES LOGIN")
-    u = st.selectbox("👤 Select User", ["faisal", "shabana", "admin"]).lower()
+    u = st.text_input("👤 Enter User ID (e.g., faisal, shabana, admin)").strip().lower()
     pin = st.text_input("🔑 Enter 4-Digit PIN", type="password", max_chars=4)
     if st.button("UNLOCK APP 🔓"):
         if USER_PINS.get(u) and USER_PINS.get(u) == pin:
             st.session_state.auth, st.session_state.user = True, u
             st.session_state.pending_action = None
+            ensure_user_in_controls(u)
+            SHARED_STATE["active_users"][u] = datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S")
             st.rerun()
         else:
             st.error("❌ Incorrect PIN!")
     st.markdown('</div>', unsafe_allow_html=True)
 
 else:
-    df = load_data(st.session_state.user)
+    ensure_user_in_controls(st.session_state.user)
+    SHARED_STATE["active_users"][st.session_state.user] = datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S")
+
+    my_perms = get_user_permissions(st.session_state.user)
+    df, load_status = load_data(st.session_state.user, my_perms["sheet_enabled"])
     t_in, t_out = (df['Credit'].sum(), df['Debit'].sum()) if not df.empty else (0.0, 0.0)
     bal = t_in - t_out
-    
-    # SIDEBAR SETTINGS & PERSONAL SESSION SAFETY CONTROLS
+
+    # --- ADMIN PANEL: SEE WHO IS USING + TURN AI/SHEET ON OR OFF PER USER ---
+    if st.session_state.user == "admin":
+        with st.sidebar.expander("👑 Admin: Users, AI & Sheet Control", expanded=True):
+            st.caption("ആരൊക്കെ ആപ്പ് ഉപയോഗിക്കുന്നു (Active Users):")
+            if SHARED_STATE["active_users"]:
+                for uname, last_t in SHARED_STATE["active_users"].items():
+                    st.write(f"• **{uname}** — `{last_t}`")
+            else:
+                st.write("ഇപ്പോൾ ആരും ലോഗിൻ ചെയ്തിട്ടില്ല.")
+
+            st.markdown("---")
+            st.caption("ഓരോ യൂസറിന്റെയും AI / Sheet നിയന്ത്രിക്കുക:")
+            new_u = st.text_input("Add User ID (ഉദാ: user3)").strip().lower()
+            if st.button("➕ Add User"):
+                if new_u:
+                    ensure_user_in_controls(new_u)
+                    st.rerun()
+
+            for target_u in list(SHARED_STATE["user_controls"].keys()):
+                st.markdown(f"**👤 {target_u.upper()}**")
+                c_ai, c_sh = st.columns(2)
+                ai_on = c_ai.checkbox(
+                    "AI ON",
+                    value=SHARED_STATE["user_controls"][target_u]["ai_enabled"],
+                    key=f"adm_ai_{target_u}"
+                )
+                sh_on = c_sh.checkbox(
+                    "Sheet ON",
+                    value=SHARED_STATE["user_controls"][target_u]["sheet_enabled"],
+                    key=f"adm_sh_{target_u}"
+                )
+                SHARED_STATE["user_controls"][target_u]["ai_enabled"] = ai_on
+                SHARED_STATE["user_controls"][target_u]["sheet_enabled"] = sh_on
+
+    # SIDEBAR SETTINGS
     if st.session_state.user != "shabana":
         with st.sidebar.expander("⚙️ Settings"):
             st.session_state.custom_alert_text = st.text_area("Alert Message", value=st.session_state.custom_alert_text)
             st.session_state.low_limit = st.number_input("Low Balance Limit (₹)", value=st.session_state.low_limit)
-            # Only in your own session (session_state) — ticking here affects only your current session, not others
-            if st.session_state.user in ["faisal", "admin"]:
-                st.session_state.ai_switched_off = st.checkbox(
-                    "Simulate AI Switched Off (My Session Only)",
-                    value=st.session_state.ai_switched_off,
-                    key=f"ai_off_chk_{st.session_state.user}"
-                )
 
     if st.session_state.offline_queue:
         st.sidebar.warning(f"⏳ Offline Queue: {len(st.session_state.offline_queue)}")
         if st.sidebar.button("Sync Offline Entries"):
             rem = []
             for item in st.session_state.offline_queue:
-                ok, _ = safe_sheet_post(item)
+                ok, _ = safe_sheet_post(item, st.session_state.user)
                 if not ok:
                     rem.append(item)
             st.session_state.offline_queue = rem
             st.rerun()
 
-    if bal < st.session_state.low_limit:
+    if not my_perms["sheet_enabled"]:
+        st.markdown('<div class="alert-banner">🚫 നിങ്ങളുടെ Google Sheet ആക്സസ് അഡ്മിൻ താൽക്കാലികമായി ഓഫ് ആക്കിയിരിക്കുന്നു.</div>', unsafe_allow_html=True)
+    elif bal < st.session_state.low_limit:
         st.markdown(f'<div class="alert-banner">⚠️ ബാലൻസ് കുറവാണ്: {st.session_state.custom_alert_text} (₹{bal:,.2f})!</div>', unsafe_allow_html=True)
 
-    st.markdown(f'<div class="balance-banner"><span style="font-size:20px; color:#E0B0FF;">Available Balance</span><br><span style="font-size:40px; color:#FFD700;">₹{bal:,.2f}</span></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="balance-banner"><span style="font-size:20px; color:#E0B0FF;">Available Balance ({st.session_state.user.capitalize()})</span><br><span style="font-size:40px; color:#FFD700;">₹{bal:,.2f}</span></div>', unsafe_allow_html=True)
     
     menu = ["💰 Add Entry", "📅 Calendar", "📊 Report", "🔍 History", "🤝 Debt Tracker", "🤖 AI Chat", "🧠 My AI Buddy"]
     if st.session_state.user != "shabana": menu.insert(0, "🏠 Dashboard")
@@ -463,7 +531,7 @@ else:
                         "date": datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S"),
                         "sender": st.session_state.user.capitalize()
                     }
-                    ok, msg = safe_sheet_post(payload)
+                    ok, msg = safe_sheet_post(payload, st.session_state.user)
                     if ok:
                         send_whatsapp_auto(f"✅ *Paichi Entry*\n📝 {it}\n💰 ₹{am}")
                         st.success("Saved! ✅")
@@ -546,8 +614,8 @@ else:
             if not safe_ok:
                 st.session_state.buddy_messages.append({"role": "assistant", "content": safe_err})
                 with st.chat_message("assistant"): st.markdown(safe_err)
-            elif st.session_state.ai_switched_off or not GROQ_API_KEY:
-                off_msg = "⚠️ AI ഇപ്പോൾ സ്വിച്ച് ഓഫ് ചെയ്തിരിക്കുകയാണ് (Graceful Fallback). ദയവായി പിന്നീട് ശ്രമിക്കുക."
+            elif not my_perms["ai_enabled"] or not GROQ_API_KEY:
+                off_msg = "🚫 നിങ്ങളുടെ AI ആക്സസ് അഡ്മിൻ താൽക്കാലികമായി ഓഫ് ആക്കിയിരിക്കുന്നു. (ഇന്നത്തെ പേയ്‌മെന്റ്/പരിശോധനയ്ക്കായി അഡ്മിനുമായി ബന്ധപ്പെടുക)."
                 st.session_state.buddy_messages.append({"role": "assistant", "content": off_msg})
                 with st.chat_message("assistant"): st.markdown(off_msg)
             else:
@@ -572,7 +640,7 @@ else:
                         st.session_state.buddy_messages.append({"role": "assistant", "content": err_msg})
                         with st.chat_message("assistant"): st.markdown(err_msg)
 
-    # --- AI CHAT (AI Agent with Safety & HITL) ---
+    # --- AI CHAT (AI Agent with Safety, HITL & Per-User AI Control) ---
     elif page == "🤖 AI Chat":
         st.title("🤖 AI Agent & Assistant")
         st.write("നിങ്ങൾക്ക് ടൈപ്പ് ചെയ്യാം, അല്ലെങ്കിൽ 'ബിരിയാണി 150' എന്ന് പറഞ്ഞാൽ അത് ഷീറ്റിൽ എൻട്രി ഇടും.")
@@ -582,7 +650,6 @@ else:
         for message in st.session_state.messages:
             with st.chat_message(message["role"]): st.markdown(message["content"])
 
-        # Human-in-the-Loop Confirmation Box before mutating Google Sheet
         if st.session_state.pending_action:
             pa = st.session_state.pending_action
             st.info(f"🛡️ **Confirm Action (Human-in-the-Loop):** {pa['summary']}")
@@ -622,8 +689,8 @@ else:
             if not safe_ok:
                 st.session_state.messages.append({"role": "assistant", "content": safe_err})
                 with st.chat_message("assistant"): st.markdown(safe_err)
-            elif st.session_state.ai_switched_off or not GROQ_API_KEY:
-                off_msg = "⚠️ AI ഇപ്പോൾ സ്വിച്ച് ഓഫ് ചെയ്തിരിക്കുകയാണ് (Graceful Fallback). എൻട്രി ചേർക്കാൻ **💰 Add Entry** പേജ് ഉപയോഗിക്കുക."
+            elif not my_perms["ai_enabled"] or not GROQ_API_KEY:
+                off_msg = "🚫 നിങ്ങളുടെ AI ആക്സസ് അഡ്മിൻ താൽക്കാലികമായി ഓഫ് ആക്കിയിരിക്കുന്നു. എൻട്രി ചേർക്കാൻ **💰 Add Entry** പേജ് ഉപയോഗിക്കാം (Sheet ON ആണെങ്കിൽ)."
                 st.session_state.messages.append({"role": "assistant", "content": off_msg})
                 with st.chat_message("assistant"): st.markdown(off_msg)
             else:
