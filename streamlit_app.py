@@ -40,6 +40,7 @@ DIRECT_WEB_APP_URL = (
     st.secrets.get("SHEET_WEB_APP_URL")
     or st.secrets.get("GOOGLE_SHEET_WEB_APP_URL")
     or st.secrets.get("APPS_SCRIPT_URL")
+    or st.secrets.get("DIRECT_WEB_APP_URL")
     or ""
 ).strip()
 
@@ -238,6 +239,53 @@ def db_update_password(username: str, new_password: str):
     conn.commit()
     conn.close()
     return pwd_hash
+
+# ============================================
+# 📊 PER-USER GOOGLE SHEET HELPERS
+# ============================================
+def init_user_sheet_on_signup(user_email: str) -> str:
+    email = (user_email or "").strip().lower()
+    if not DIRECT_WEB_APP_URL or not email:
+        return ""
+    try:
+        resp = requests.post(
+            DIRECT_WEB_APP_URL,
+            json={"action": "init_user", "sender": email, "email": email},
+            timeout=15
+        )
+        data = resp.json()
+        if data.get("ok"):
+            url = (data.get("sheetUrl") or "").strip()
+            if url:
+                st.session_state[f"user_sheet_url_{email}"] = url
+            return url
+    except Exception:
+        pass
+    return ""
+
+def get_user_sheet_url(user_email: str) -> str:
+    email = (user_email or "").strip().lower()
+    if not email:
+        return ""
+    cache_key = f"user_sheet_url_{email}"
+    if cache_key in st.session_state and st.session_state[cache_key]:
+        return st.session_state[cache_key]
+    if not DIRECT_WEB_APP_URL:
+        return ""
+    try:
+        resp = requests.post(
+            DIRECT_WEB_APP_URL,
+            json={"action": "init_user", "sender": email, "email": email},
+            timeout=15
+        )
+        data = resp.json()
+        if data.get("ok") and data.get("sheetUrl"):
+            url = str(data["sheetUrl"]).strip()
+            st.session_state[cache_key] = url
+            return url
+    except Exception:
+        pass
+    return ""
 
 # ============================================
 # 📧 FREE EMAIL OTP HELPER (BREVO -> RESEND -> SMTP)
@@ -605,6 +653,9 @@ def send_whatsapp_auto(msg):
         client.messages.create(from_=from_wa, body=msg, to=clean_to)
         return True
     except Exception as e:
+        err_str = str(e)
+        if "429" in err_str or "50 daily limit" in err_str.lower():
+            return False
         st.warning(f"⚠️ WhatsApp അയക്കാൻ കഴിഞ്ഞില്ല: {e}")
         return False
 
@@ -645,6 +696,33 @@ def filter_rows_for_user(df: pd.DataFrame, username: str) -> pd.DataFrame:
 def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     if not sheet_enabled:
         return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
+    u = (current_user or "").strip().lower()
+
+    # 1. യൂസറുടെ സ്വന്തം Google Sheet-ൽ നിന്ന് Web App വഴി വായിക്കുന്നു
+    if DIRECT_WEB_APP_URL and u:
+        try:
+            resp = requests.post(
+                DIRECT_WEB_APP_URL,
+                json={"action": "get_user_data", "sender": u, "email": u},
+                timeout=15
+            )
+            res = resp.json()
+            if res.get("ok"):
+                if res.get("sheetUrl"):
+                    st.session_state[f"user_sheet_url_{u}"] = str(res["sheetUrl"]).strip()
+                rows = res.get("rows", [])
+                if not rows:
+                    return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
+                df = pd.DataFrame(rows)
+                df.columns = df.columns.str.strip()
+                df['Date'] = parse_mixed_dates(df['Date'])
+                df['Debit'] = pd.to_numeric(df['Debit'], errors='coerce').fillna(0)
+                df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0)
+                return df
+        except Exception:
+            pass
+
+    # 2. Fallback: DIRECT_CSV_URL ഉണ്ടെങ്കിൽ അതിൽ നിന്ന് വായിക്കുന്നു
     try:
         target_csv = (csv_url or DIRECT_CSV_URL or "").strip()
         if not target_csv:
@@ -663,6 +741,27 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
 def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     if not sheet_enabled:
         return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
+    u = (current_user or "").strip().lower()
+
+    if DIRECT_WEB_APP_URL and u:
+        try:
+            resp = requests.post(
+                DIRECT_WEB_APP_URL,
+                json={"action": "get_user_debts", "sender": u, "email": u},
+                timeout=15
+            )
+            res = resp.json()
+            if res.get("ok") and isinstance(res.get("rows"), list):
+                rows = res.get("rows", [])
+                if not rows:
+                    return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
+                df = pd.DataFrame(rows)
+                df.columns = df.columns.str.strip()
+                df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce').fillna(0)
+                return df
+        except Exception:
+            pass
+
     try:
         target_csv = (csv_url or DIRECT_CSV_URL or "").strip()
         if not target_csv:
@@ -709,7 +808,7 @@ def create_pdf(df):
 
 def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None):
     try:
-        curr_u = st.session_state.get("user", "")
+        curr_u = st.session_state.get("user", "").strip().lower()
         if not get_user_flags(curr_u).get("sheet_enabled", True):
             return False, "Sheet access is currently turned off by Admin for this account."
         eng_item = translate_to_english_label(item, "Expense")
@@ -718,27 +817,35 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         amt_num = float(amount or 0.0)
         new_bal = compute_updated_balance(amt_num, type)
         payload = {
+            "action": "add_entry",
             "item": eng_item,
             "amount": amt_num,
             "category": eng_cat,
             "type": type,
             "date": eng_date,
-            "sender": curr_u
+            "sender": curr_u,
+            "email": curr_u
         }
         if DIRECT_WEB_APP_URL:
-            requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
+            resp = requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
+            try:
+                res = resp.json()
+                if res.get("sheetUrl"):
+                    st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
+            except Exception:
+                pass
             refresh_user_sheet_cache()
         st.session_state.current_balance = new_bal
         send_whatsapp_auto(
             f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 Date: {eng_date}"
         )
-        return True, f"Entry saved to sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{new_bal:,.2f}"
+        return True, f"Entry saved to your sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{new_bal:,.2f}"
     except Exception as e:
         return False, f"Failed to save to sheet: {str(e)}"
 
 def add_debt_via_ai(name, type, amount, date=None):
     try:
-        curr_u = st.session_state.get("user", "")
+        curr_u = st.session_state.get("user", "").strip().lower()
         if not get_user_flags(curr_u).get("sheet_enabled", True):
             return False, "Sheet access is currently turned off by Admin for this account."
         eng_name = translate_to_english_label(name, "Person")
@@ -752,10 +859,11 @@ def add_debt_via_ai(name, type, amount, date=None):
             "type": eng_type,
             "amount": amt_num,
             "date": eng_date_str,
-            "sender": curr_u
+            "sender": curr_u,
+            "email": curr_u
         }
         if DIRECT_WEB_APP_URL:
-            requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
+            requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
             refresh_user_sheet_cache()
         send_whatsapp_auto(
             f"🤝 *AI Debt Added*\n👤 Person: {eng_name}\n📌 Type: {eng_type}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
@@ -884,10 +992,13 @@ if not st.session_state.auth:
                             st.error("❌ Passwords do not match.")
                         else:
                             created_entry = db_create_user(s_user, s_pass)
+                            created_sheet_url = init_user_sheet_on_signup(s_user)
                             st.session_state.signup_otp = None
                             st.session_state.signup_otp_email = ""
                             st.session_state.signup_otp_verified = False
                             refresh_user_sheet_cache()
+                            if created_sheet_url:
+                                st.success(f"✅ നിങ്ങളുടെ സ്വന്തം Google Sheet തയ്യാറായി: {created_sheet_url}")
                             st.info("📌 Add this entry to `USERS_DATA` in Secrets to keep the account across reboots:")
                             st.code(json.dumps(created_entry, indent=2), language="json")
                             set_persistent_login(s_user)
@@ -905,7 +1016,11 @@ else:
     bal = float(t_in - t_out)
     st.session_state.current_balance = bal
 
+    user_sheet_link = get_user_sheet_url(st.session_state.user)
+
     st.sidebar.caption(f"👤 {format_display_name(st.session_state.user)}")
+    if user_sheet_link:
+        st.sidebar.link_button("📊 Open My Google Sheet", user_sheet_link, use_container_width=True)
 
     if is_admin_user(st.session_state.user):
         with st.sidebar.expander("👑 Admin: Users, AI & Sheet Control", expanded=False):
@@ -941,6 +1056,10 @@ else:
             refresh_user_sheet_cache()
             st.rerun()
 
+        if user_sheet_link:
+            st.caption("Your Personal Google Sheet:")
+            st.code(user_sheet_link, language="text")
+
         st.session_state.custom_alert_text = st.text_area("Alert Message", value=st.session_state.custom_alert_text)
         st.session_state.low_limit = st.number_input("Low Balance Limit (₹)", value=st.session_state.low_limit)
 
@@ -958,6 +1077,8 @@ else:
             st.markdown(f'<div class="alert-banner">⚠️ Low Balance Alert: {st.session_state.custom_alert_text} (₹{bal:,.2f})!</div>', unsafe_allow_html=True)
 
         st.markdown(f'<div class="balance-banner"><span style="font-size:22px; color:#E0B0FF; letter-spacing: 2px;">AVAILABLE BALANCE</span><br><span style="font-size:50px; color:#FFD700; font-family: monospace;">₹{bal:,.2f}</span></div>', unsafe_allow_html=True)
+        if user_sheet_link:
+            st.link_button("📊 എന്റെ Google Sheet തുറക്കുക (My Google Sheet)", user_sheet_link, use_container_width=True)
         st.title("Financial Overview")
         st.markdown(f'<div class="glass-card"><h2 style="color:#00FF00;">Credit: ₹{t_in:,.2f}</h2><h2 style="color:#FF3131;">Debit: ₹{t_out:,.2f}</h2></div>', unsafe_allow_html=True)
 
@@ -1001,27 +1122,36 @@ else:
                     else:
                         am = float(am_str.strip().replace(',', ''))
                         if not st.session_state.entry_saved_flag:
+                            curr_u = st.session_state.user.strip().lower()
                             eng_it = translate_to_english_label(it, "Expense")
                             eng_dt = format_english_datetime()
                             new_bal = compute_updated_balance(am, ty)
                             payload = {
+                                "action": "add_entry",
                                 "item": eng_it,
                                 "amount": am,
                                 "category": cat,
                                 "type": ty,
                                 "date": eng_dt,
-                                "sender": st.session_state.user
+                                "sender": curr_u,
+                                "email": curr_u
                             }
                             if DIRECT_WEB_APP_URL:
-                                requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
+                                resp = requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
+                                try:
+                                    res = resp.json()
+                                    if res.get("sheetUrl"):
+                                        st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
+                                except Exception:
+                                    pass
                                 refresh_user_sheet_cache()
                             st.session_state.current_balance = new_bal
                             send_whatsapp_auto(
-                                f"✅ *Expense Entry*\n👤 User: {st.session_state.user}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 {eng_dt}"
+                                f"✅ *Expense Entry*\n👤 User: {curr_u}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 {eng_dt}"
                             )
 
                             st.session_state.entry_saved_flag = True
-                            st.success("Saved! ✅")
+                            st.success("Saved to your Google Sheet! ✅")
                             time.sleep(1)
                             st.session_state.entry_saved_flag = False
                             st.rerun()
@@ -1219,9 +1349,9 @@ else:
 
                         if c5.button("✅ Settle", key=f"settle_cloud_{debt['ID']}"):
                             try:
-                                payload = {"action": "settle_debt", "id": debt['ID']}
+                                payload = {"action": "settle_debt", "id": debt['ID'], "sender": st.session_state.user, "email": st.session_state.user}
                                 if DIRECT_WEB_APP_URL:
-                                    requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
+                                    requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
                                     refresh_user_sheet_cache()
                                 st.success(f"Settled debt for {debt['Name']}.")
                                 time.sleep(1)
@@ -1253,10 +1383,11 @@ else:
                                 "type": d_type,
                                 "amount": d_amount,
                                 "date": eng_d_date,
-                                "sender": st.session_state.user
+                                "sender": st.session_state.user,
+                                "email": st.session_state.user
                             }
                             if DIRECT_WEB_APP_URL:
-                                requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=10)
+                                requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
                                 refresh_user_sheet_cache()
                             send_whatsapp_auto(
                                 f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{d_amount:,.2f}\n💳 *Available Balance: ₹{bal:,.2f}*"
