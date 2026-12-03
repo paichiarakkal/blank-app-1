@@ -415,7 +415,7 @@ def clear_persistent_login():
         del st.query_params["session"]
 
 # ============================================
-# 🎨 FINTECH GLOW UI + COMPACT MOBILE CSS
+# 🎨 FINTECH GLOW UI + TOP HEADER OVERLAP FIX
 # ============================================
 st.markdown(f"""
     <style>
@@ -451,6 +451,7 @@ st.markdown(f"""
         border: 1px solid rgba(255, 215, 0, 0.25);
         border-radius: 16px;
         padding: 12px 18px;
+        margin-top: 10px !important;
         margin-bottom: 14px;
         display: flex;
         justify-content: space-between;
@@ -644,7 +645,7 @@ st.markdown(f"""
         margin-top: 2px !important;
     }}
 
-    /* Mobile-Friendly Compact View & Horizontal Row Fix */
+    /* Mobile-Friendly Compact View, Top Header Overlap Fix & Horizontal Row Fix */
     @media (max-width: 768px) {{
         [data-testid="stHorizontalBlock"] {{
             flex-direction: row !important;
@@ -657,13 +658,16 @@ st.markdown(f"""
             flex: 1 1 0 !important;
         }}
         .block-container {{
-            padding-top: 0.9rem !important;
+            padding-top: 2.6rem !important;
             padding-bottom: 1rem !important;
             padding-left: 0.65rem !important;
             padding-right: 0.65rem !important;
         }}
         .app-top-header {{
-            padding: 10px 14px !important;
+            margin-top: 8px !important;
+            margin-left: 36px !important;
+            width: calc(100% - 36px) !important;
+            padding: 10px 12px !important;
             margin-bottom: 10px !important;
         }}
         .app-brand-title {{
