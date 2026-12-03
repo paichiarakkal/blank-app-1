@@ -415,7 +415,7 @@ def clear_persistent_login():
         del st.query_params["session"]
 
 # ============================================
-# 🎨 3D GLASSMORPHISM CSS
+# 🎨 3D GLASSMORPHISM + COMPACT MOBILE CSS
 # ============================================
 st.markdown(f"""
     <style>
@@ -446,6 +446,45 @@ st.markdown(f"""
     [data-testid="stChatInput"] textarea {{ color: white !important; }}
     input, textarea, select {{ color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; background-color: rgba(0, 0, 0, 0.5) !important; border: 1px solid rgba(255, 255, 255, 0.2) !important; border-radius: 8px !important; }}
     ::placeholder {{ color: #AAAAAA !important; }}
+
+    /* Mobile-Friendly Compact View */
+    @media (max-width: 768px) {{
+        .block-container {{
+            padding-top: 1.2rem !important;
+            padding-bottom: 1rem !important;
+            padding-left: 0.75rem !important;
+            padding-right: 0.75rem !important;
+        }}
+        .balance-banner {{
+            padding: 14px !important;
+            margin-bottom: 12px !important;
+            border-radius: 14px !important;
+        }}
+        .balance-banner span:last-child {{
+            font-size: 32px !important;
+        }}
+        .glass-card {{
+            padding: 12px !important;
+            margin-bottom: 12px !important;
+            border-radius: 14px !important;
+        }}
+        .category-box {{
+            padding: 10px !important;
+            margin-bottom: 8px !important;
+        }}
+        .stButton>button {{
+            padding: 8px 10px !important;
+            font-size: 14px !important;
+            border-radius: 10px !important;
+        }}
+        .login-card {{
+            padding: 20px !important;
+            margin-top: 20px !important;
+        }}
+        h1 {{ font-size: 22px !important; }}
+        h2 {{ font-size: 18px !important; }}
+        h3 {{ font-size: 16px !important; }}
+    }}
     </style>
 """, unsafe_allow_html=True)
 
@@ -461,6 +500,8 @@ if "last_voice_text" not in st.session_state: st.session_state.last_voice_text =
 if "last_heard_text" not in st.session_state: st.session_state.last_heard_text = ""
 if "ai_chat_history" not in st.session_state: st.session_state.ai_chat_history = []
 if "current_balance" not in st.session_state: st.session_state.current_balance = 0.0
+if "compact_mode" not in st.session_state: st.session_state.compact_mode = True
+if "active_page" not in st.session_state: st.session_state.active_page = "🏠 Dashboard"
 
 if "signup_otp" not in st.session_state: st.session_state.signup_otp = None
 if "signup_otp_email" not in st.session_state: st.session_state.signup_otp_email = ""
@@ -698,7 +739,6 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
         return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
     u = (current_user or "").strip().lower()
 
-    # 1. യൂസറുടെ സ്വന്തം Google Sheet-ൽ നിന്ന് Web App വഴി വായിക്കുന്നു
     if DIRECT_WEB_APP_URL and u:
         try:
             resp = requests.post(
@@ -722,7 +762,6 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
         except Exception:
             pass
 
-    # 2. Fallback: DIRECT_CSV_URL ഉണ്ടെങ്കിൽ അതിൽ നിന്ന് വായിക്കുന്നു
     try:
         target_csv = (csv_url or DIRECT_CSV_URL or "").strip()
         if not target_csv:
@@ -1022,6 +1061,8 @@ else:
     if user_sheet_link:
         st.sidebar.link_button("📊 Open My Google Sheet", user_sheet_link, use_container_width=True)
 
+    st.session_state.compact_mode = st.sidebar.toggle("📱 Compact Mobile View", value=st.session_state.compact_mode)
+
     if is_admin_user(st.session_state.user):
         with st.sidebar.expander("👑 Admin: Users, AI & Sheet Control", expanded=False):
             st.caption("Active Users:")
@@ -1064,7 +1105,20 @@ else:
         st.session_state.low_limit = st.number_input("Low Balance Limit (₹)", value=st.session_state.low_limit)
 
     menu = ["🏠 Dashboard", "💰 Add Entry", "📅 Calendar", "📊 Report", "🔍 History", "🤝 Debt Tracker", "🤖 AI Chat", "🧠 My AI Buddy"]
-    page = st.sidebar.radio("Menu", menu)
+
+    if st.session_state.compact_mode:
+        quick_pages = ["🏠 Dashboard", "💰 Add Entry", "📅 Calendar", "📊 Report", "🤖 AI Chat"]
+        q_cols = st.columns(len(quick_pages))
+        for idx, q_item in enumerate(quick_pages):
+            short_lbl = q_item.split(" ")[0]
+            if q_cols[idx].button(short_lbl, key=f"qnav_{idx}", help=q_item):
+                st.session_state.active_page = q_item
+        page = st.sidebar.radio("Menu", menu, index=menu.index(st.session_state.active_page))
+        st.session_state.active_page = page
+    else:
+        page = st.sidebar.radio("Menu", menu)
+        st.session_state.active_page = page
+
     if st.sidebar.button("Logout"):
         clear_persistent_login()
         st.rerun()
@@ -1076,20 +1130,35 @@ else:
         elif bal < st.session_state.low_limit:
             st.markdown(f'<div class="alert-banner">⚠️ Low Balance Alert: {st.session_state.custom_alert_text} (₹{bal:,.2f})!</div>', unsafe_allow_html=True)
 
-        st.markdown(f'<div class="balance-banner"><span style="font-size:22px; color:#E0B0FF; letter-spacing: 2px;">AVAILABLE BALANCE</span><br><span style="font-size:50px; color:#FFD700; font-family: monospace;">₹{bal:,.2f}</span></div>', unsafe_allow_html=True)
-        if user_sheet_link:
-            st.link_button("📊 എന്റെ Google Sheet തുറക്കുക (My Google Sheet)", user_sheet_link, use_container_width=True)
-        st.title("Financial Overview")
-        st.markdown(f'<div class="glass-card"><h2 style="color:#00FF00;">Credit: ₹{t_in:,.2f}</h2><h2 style="color:#FF3131;">Debit: ₹{t_out:,.2f}</h2></div>', unsafe_allow_html=True)
+        if st.session_state.get("compact_mode", True):
+            st.markdown(f"""
+                <div class="balance-banner" style="padding:16px;">
+                    <div style="font-size:13px; color:#E0B0FF; letter-spacing:1px;">AVAILABLE BALANCE</div>
+                    <div style="font-size:34px; color:#FFD700; font-family:monospace; margin:4px 0;">₹{bal:,.2f}</div>
+                    <div style="display:flex; justify-content:space-around; border-top:1px solid rgba(255,255,255,0.15); padding-top:8px; margin-top:6px; font-size:14px;">
+                        <span style="color:#00FF00;">➕ Credit: ₹{t_in:,.2f}</span>
+                        <span style="color:#FF3131;">➖ Debit: ₹{t_out:,.2f}</span>
+                    </div>
+                </div>
+            """, unsafe_allow_html=True)
+            if user_sheet_link:
+                st.link_button("📊 Open My Google Sheet", user_sheet_link, use_container_width=True)
+        else:
+            st.markdown(f'<div class="balance-banner"><span style="font-size:22px; color:#E0B0FF; letter-spacing: 2px;">AVAILABLE BALANCE</span><br><span style="font-size:50px; color:#FFD700; font-family: monospace;">₹{bal:,.2f}</span></div>', unsafe_allow_html=True)
+            if user_sheet_link:
+                st.link_button("📊 എന്റെ Google Sheet തുറക്കുക (My Google Sheet)", user_sheet_link, use_container_width=True)
+            st.title("Financial Overview")
+            st.markdown(f'<div class="glass-card"><h2 style="color:#00FF00;">Credit: ₹{t_in:,.2f}</h2><h2 style="color:#FF3131;">Debit: ₹{t_out:,.2f}</h2></div>', unsafe_allow_html=True)
 
         if not df.empty and 'Item' in df.columns:
             df['Cat'] = df['Item'].apply(categorize_item_label)
             cats = df.groupby('Cat')['Debit'].sum().to_dict()
-            cols = st.columns(3)
+            col_count = 2 if st.session_state.get("compact_mode", True) else 3
+            cols = st.columns(col_count)
             for idx, (c_name, c_amt) in enumerate(cats.items()):
                 if c_amt > 0:
-                    with cols[idx % 3]:
-                        st.markdown(f'<div class="category-box"><span style="color:#aaa;">Total {c_name}</span><br><span style="font-size:24px; color:#FFF;">₹{c_amt:,.2f}</span></div>', unsafe_allow_html=True)
+                    with cols[idx % col_count]:
+                        st.markdown(f'<div class="category-box"><span style="color:#aaa;">Total {c_name}</span><br><span style="font-size:22px; color:#FFF;">₹{c_amt:,.2f}</span></div>', unsafe_allow_html=True)
 
     # --- ADD ENTRY ---
     elif page == "💰 Add Entry":
