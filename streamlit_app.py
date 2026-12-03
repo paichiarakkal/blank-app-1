@@ -32,8 +32,8 @@ BG_IMAGE_URL = "https://raw.githubusercontent.com/paichiarakkal/paichiarakkal/ma
 GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
 TEXT_GROQ_MODEL = "openai/gpt-oss-120b"
 VISION_GROQ_MODELS = [
-    "llama-3.2-90b-vision-preview",
-    "llama-3.2-11b-vision-preview",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
 ]
 SECRET_KEY = st.secrets.get("SESSION_SECRET_KEY", "paichi_expenses_secure_key_2026")
 SMTP_EMAIL = st.secrets.get("SMTP_EMAIL", "")
@@ -870,7 +870,8 @@ def scan_receipt_with_ai(image_file):
                 return json.loads(raw_json)
             except Exception as err:
                 last_err = err
-                if "model_not_found" in str(err) or "404" in str(err):
+                err_low = str(err).lower()
+                if any(k in err_low for k in ["model_not_found", "404", "decommissioned", "does not exist"]):
                     continue
                 raise
 
