@@ -31,10 +31,21 @@ WA_PHONE = st.secrets.get("DEFAULT_WA_PHONE", "")
 BG_IMAGE_URL = "https://raw.githubusercontent.com/paichiarakkal/paichiarakkal/main/profile.jpg"
 GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
 TEXT_GROQ_MODEL = "openai/gpt-oss-120b"
-VISION_GROQ_MODELS = [
+DEFAULT_VISION_MODELS = [
+    "qwen/qwen3.8-27b",
+    "meta-models/muse-spark-open",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
     "meta-llama/llama-4-scout-17b-16e-instruct",
 ]
+
+_secret_vision = st.secrets.get("GROQ_VISION_MODEL", "") or st.secrets.get("VISION_GROQ_MODEL", "")
+if isinstance(_secret_vision, str) and _secret_vision.strip():
+    VISION_GROQ_MODELS = [m.strip() for m in _secret_vision.split(",") if m.strip()] + DEFAULT_VISION_MODELS
+elif isinstance(_secret_vision, list):
+    VISION_GROQ_MODELS = list(_secret_vision) + DEFAULT_VISION_MODELS
+else:
+    VISION_GROQ_MODELS = DEFAULT_VISION_MODELS
+
 SECRET_KEY = st.secrets.get("SESSION_SECRET_KEY", "paichi_expenses_secure_key_2026")
 SMTP_EMAIL = st.secrets.get("SMTP_EMAIL", "")
 SMTP_APP_PASSWORD = st.secrets.get("SMTP_APP_PASSWORD", "")
