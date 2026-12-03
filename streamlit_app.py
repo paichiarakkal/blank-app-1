@@ -261,21 +261,33 @@ def db_update_password(username: str, new_password: str):
 # ============================================
 # 📊 PER-USER GOOGLE SHEET HELPERS
 # ============================================
+def post_to_web_app(payload: dict, timeout: int = 15):
+    if not DIRECT_WEB_APP_URL:
+        return True, {}
+    resp = requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=timeout)
+    resp.raise_for_status()
+    txt = (resp.text or "").strip()
+    if not txt:
+        return True, {}
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and data.get("ok") is False:
+            return False, {"error": data.get("error", "Apps Script rejected request")}
+        return True, data if isinstance(data, dict) else {"data": data}
+    except Exception:
+        if txt.lower().startswith("error"):
+            return False, {"error": txt}
+        return True, {"raw": txt}
+
 def init_user_sheet_on_signup(user_email: str) -> str:
     email = (user_email or "").strip().lower()
     if not DIRECT_WEB_APP_URL or not email:
         return ""
     try:
-        resp = requests.post(
-            DIRECT_WEB_APP_URL,
-            json={"action": "init_user", "sender": email, "email": email},
-            timeout=15
-        )
-        data = resp.json()
-        if data.get("ok"):
-            url = (data.get("sheetUrl") or "").strip()
-            if url:
-                st.session_state[f"user_sheet_url_{email}"] = url
+        ok, data = post_to_web_app({"action": "init_user", "sender": email, "email": email}, timeout=15)
+        if ok and data.get("sheetUrl"):
+            url = str(data["sheetUrl"]).strip()
+            st.session_state[f"user_sheet_url_{email}"] = url
             return url
     except Exception:
         pass
@@ -291,13 +303,8 @@ def get_user_sheet_url(user_email: str) -> str:
     if not DIRECT_WEB_APP_URL:
         return ""
     try:
-        resp = requests.post(
-            DIRECT_WEB_APP_URL,
-            json={"action": "init_user", "sender": email, "email": email},
-            timeout=15
-        )
-        data = resp.json()
-        if data.get("ok") and data.get("sheetUrl"):
+        ok, data = post_to_web_app({"action": "init_user", "sender": email, "email": email}, timeout=15)
+        if ok and data.get("sheetUrl"):
             url = str(data["sheetUrl"]).strip()
             st.session_state[cache_key] = url
             return url
@@ -751,6 +758,7 @@ if "ai_chat_history" not in st.session_state: st.session_state.ai_chat_history =
 if "current_balance" not in st.session_state: st.session_state.current_balance = 0.0
 if "compact_mode" not in st.session_state: st.session_state.compact_mode = True
 if "active_page" not in st.session_state: st.session_state.active_page = "🏠 Dashboard"
+if "scanned_receipt_items" not in st.session_state: st.session_state.scanned_receipt_items = []
 
 if "signup_otp" not in st.session_state: st.session_state.signup_otp = None
 if "signup_otp_email" not in st.session_state: st.session_state.signup_otp_email = ""
@@ -796,6 +804,7 @@ def translate_to_english_label(text: str, default_label: str = "Expense") -> str
         "യാത്ര": "Travel",
         "പെട്രോൾ": "Petrol",
         "വാടക": "Rent",
+        "തക്കാളി": "Tomato",
         "ജയ": "Jaya",
         "شاي": "Tea",
         "قهوة": "Coffee",
@@ -827,13 +836,13 @@ def translate_to_english_label(text: str, default_label: str = "Expense") -> str
 
 def categorize_item_label(item_str: str) -> str:
     low = str(item_str or "").lower()
-    if any(w in low for w in ["food", "tea", "coffee", "biryani", "meal", "lunch", "dinner", "breakfast", "ഭക്ഷണം", "ചായ", "കോഫി", "ഹോട്ടൽ", "ബിരിയാണി"]):
+    if any(w in low for w in ["food", "tea", "coffee", "biryani", "meal", "lunch", "dinner", "breakfast", "egg", "milk", "banana", "tomato", "veg", "vege", "bakery", "ഭക്ഷണം", "ചായ", "കോഫി", "ഹോട്ടൽ", "ബിരിയാണി", "തക്കാളി"]):
         return "Food"
-    elif any(w in low for w in ["shop", "store", "supermarket", "grocery", "കട", "സാധനങ്ങൾ", "സൂപ്പർമാർക്കറ്റ്"]):
+    elif any(w in low for w in ["shop", "shope", "store", "supermarket", "grocery", "cat food", "കട", "സാധനങ്ങൾ", "സൂപ്പർമാർക്കറ്റ്"]):
         return "Shop"
     elif any(w in low for w in ["fish", "meat", "chicken", "mutton", "മീൻ", "ഇറച്ചി", "ചിക്കൻ"]):
         return "Fish"
-    elif any(w in low for w in ["travel", "petrol", "fuel", "taxi", "bus", "metro", "യാത്ര", "പെട്രോൾ", "വണ്ടി", "ടാക്സി"]):
+    elif any(w in low for w in ["travel", "petrol", "fuel", "taxi", "bus", "metro", "auto", "യാത്ര", "പെട്രോൾ", "വണ്ടി", "ടാക്സി"]):
         return "Travel"
     elif any(w in low for w in ["rent", "room", "വാടക", "റൂം"]):
         return "Rent"
@@ -848,13 +857,21 @@ def scan_receipt_with_ai(image_file):
         client = Groq(api_key=GROQ_API_KEY)
 
         prompt = """
-        You are an AI receipt scanner. Extract the following details from this receipt image:
-        1. Item name or Shop name (short string)
-        2. Total Amount (number only)
-        3. Date (YYYY-MM-DD format)
-        4. Category (Choose one: Food, Shop, Travel, Others)
+        You are an AI receipt & handwritten bill scanner. Extract EVERY single expense line item shown in the image (do NOT only extract the last line!).
+        Ignore dates, headings, or total lines unless they are actual expense entries. Translate Malayalam/other text to clear English where helpful.
+        For each line item extract:
+        1. 'item': short clear item/shop name (string)
+        2. 'amount': numeric amount (number only)
+        3. 'date': YYYY-MM-DD format if visible on that row/bill, else null
+        4. 'category': Choose one: Food, Shop, Fish, Travel, Rent, Others
 
-        Return ONLY a valid JSON object with these keys: 'item', 'amount', 'date', 'category'. Do not include any markdown formatting or extra text.
+        Return ONLY a valid JSON object in this exact format (no markdown, no extra text):
+        {
+          "items": [
+            {"item": "Vege", "amount": 60, "date": null, "category": "Food"},
+            {"item": "Fish", "amount": 50, "date": null, "category": "Fish"}
+          ]
+        }
         """
 
         last_err = None
@@ -878,7 +895,46 @@ def scan_receipt_with_ai(image_file):
                 result_text = (response.choices[0].message.content or "").strip()
                 json_match = re.search(r"\{.*\}", result_text, re.DOTALL)
                 raw_json = json_match.group(0) if json_match else result_text
-                return json.loads(raw_json)
+                parsed = json.loads(raw_json)
+
+                cleaned_items = []
+                if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+                    for row in parsed["items"]:
+                        if isinstance(row, dict):
+                            itm_name = translate_to_english_label(str(row.get("item", "")).strip(), "Expense")
+                            raw_amt = row.get("amount", 0)
+                            amt_clean = re.sub(r"[^\d.]", "", str(raw_amt))
+                            amt_val = float(amt_clean) if amt_clean else 0.0
+                            cat_val = str(row.get("category", "")).strip()
+                            if cat_val not in ["Food", "Shop", "Fish", "Travel", "Rent", "Others"]:
+                                cat_val = categorize_item_label(itm_name)
+                            dt_val = row.get("date")
+                            if amt_val > 0 and itm_name:
+                                cleaned_items.append({
+                                    "item": itm_name,
+                                    "amount": amt_val,
+                                    "date": dt_val,
+                                    "category": cat_val
+                                })
+                elif isinstance(parsed, dict) and parsed.get("item") is not None:
+                    itm_name = translate_to_english_label(str(parsed.get("item", "Expense")).strip(), "Expense")
+                    amt_clean = re.sub(r"[^\d.]", "", str(parsed.get("amount", 0)))
+                    amt_val = float(amt_clean) if amt_clean else 0.0
+                    cat_val = str(parsed.get("category", "Others")).strip()
+                    if cat_val not in ["Food", "Shop", "Fish", "Travel", "Rent", "Others"]:
+                        cat_val = categorize_item_label(itm_name)
+                    if amt_val > 0:
+                        cleaned_items.append({
+                            "item": itm_name,
+                            "amount": amt_val,
+                            "date": parsed.get("date"),
+                            "category": cat_val
+                        })
+
+                if not cleaned_items:
+                    return {"error": "No valid line items with amounts could be read from the image."}
+
+                return {"items": cleaned_items}
             except Exception as err:
                 last_err = err
                 err_low = str(err).lower()
@@ -969,7 +1025,7 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
     borrowed_pending = 0.0
     debt_lines = []
     if df_d is not None and not df_d.empty:
-        pend = df_d[df_d["Status"] == "Pending"] if "Status" in df_d.columns else df_d
+        pend = df_d[df_d["Status"].astype(str).str.strip().str.lower() == "pending"] if "Status" in df_d.columns else df_d
         if not pend.empty:
             lent_pending = float(pend[pend["Type"].astype(str).str.contains("Lent", case=False, na=False)]["Amount"].sum())
             borrowed_pending = float(pend[pend["Type"].astype(str).str.contains("Borrowed", case=False, na=False)]["Amount"].sum())
@@ -1058,6 +1114,53 @@ def filter_rows_for_user(df: pd.DataFrame, username: str) -> pd.DataFrame:
     s_vals = df[sender_col].fillna("").astype(str).str.strip().str.lower()
     return df[s_vals.isin([u, u_prefix, ""])].copy()
 
+def normalize_expense_df(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
+
+    df = df.copy()
+    df.columns = [str(c).strip() for c in df.columns]
+
+    valid_cols = [c for c in df.columns if c and c != "." and not c.lower().startswith("unnamed")]
+    if valid_cols:
+        df = df[valid_cols].copy()
+
+    rename_map = {}
+    for c in df.columns:
+        cl = c.strip().lower()
+        if cl == "date":
+            rename_map[c] = "Date"
+        elif "item" in cl or "desc" in cl:
+            rename_map[c] = "Item"
+        elif cl in ["amount", "amound"]:
+            rename_map[c] = "Amound"
+        elif cl == "debit":
+            rename_map[c] = "Debit"
+        elif cl == "credit":
+            rename_map[c] = "Credit"
+        elif cl == "category":
+            rename_map[c] = "Category"
+    df = df.rename(columns=rename_map)
+
+    for req_col in ['Date', 'Item', 'Debit', 'Credit']:
+        if req_col not in df.columns:
+            df[req_col] = 0 if req_col in ['Debit', 'Credit'] else ""
+
+    df['Item'] = df['Item'].fillna("").astype(str).str.strip()
+    df = df[df['Item'] != ""].copy()
+
+    df['Date'] = parse_mixed_dates(df['Date'])
+    df['Debit'] = pd.to_numeric(df['Debit'], errors='coerce').fillna(0.0)
+    df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0.0)
+
+    if 'Amound' in df.columns:
+        amt_num = pd.to_numeric(df['Amound'], errors='coerce').fillna(0.0)
+        mask_zero = (df['Debit'] == 0) & (df['Credit'] == 0) & (amt_num > 0)
+        df.loc[mask_zero, 'Debit'] = amt_num[mask_zero]
+
+    df = df[~((df['Debit'] == 0) & (df['Credit'] == 0))].copy()
+    return df
+
 @st.cache_data(ttl=5)
 def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     if not sheet_enabled:
@@ -1066,25 +1169,16 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
 
     if DIRECT_WEB_APP_URL and u:
         try:
-            resp = requests.post(
-                DIRECT_WEB_APP_URL,
-                json={"action": "get_user_data", "sender": u, "email": u},
-                timeout=15
-            )
-            res = resp.json()
-            if isinstance(res, dict) and res.get("ok"):
+            ok, res = post_to_web_app({"action": "get_user_data", "sender": u, "email": u}, timeout=15)
+            if ok and isinstance(res, dict) and res.get("ok"):
                 if res.get("sheetUrl"):
                     st.session_state[f"user_sheet_url_{u}"] = str(res["sheetUrl"]).strip()
                 rows = res.get("rows", [])
                 if isinstance(rows, list) and len(rows) > 0:
-                    df = pd.DataFrame(rows)
-                    df.columns = [str(c).strip() for c in df.columns]
-                    df['Date'] = parse_mixed_dates(df.get('Date', pd.Series(dtype=str)))
-                    df['Debit'] = pd.to_numeric(df.get('Debit', 0), errors='coerce').fillna(0)
-                    df['Credit'] = pd.to_numeric(df.get('Credit', 0), errors='coerce').fillna(0)
-                    return df
-        except Exception:
-            pass
+                    df_api = normalize_expense_df(pd.DataFrame(rows))
+                    return df_api
+        except Exception as e:
+            st.session_state["last_data_error"] = f"WebApp get_user_data: {e}"
 
     try:
         target_csv = (csv_url or DIRECT_CSV_URL or "").strip()
@@ -1092,45 +1186,10 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
             return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
         sep = "&" if "?" in target_csv else "?"
         df = pd.read_csv(f"{target_csv}{sep}r={random.randint(1,999999)}_{cache_buster}")
-        df.columns = [str(c).strip() for c in df.columns]
-
-        valid_cols = [c for c in df.columns if c and c != "." and not c.lower().startswith("unnamed")]
-        df = df[valid_cols].copy()
-
-        rename_map = {}
-        for c in df.columns:
-            cl = c.strip().lower()
-            if cl == "date":
-                rename_map[c] = "Date"
-            elif "item" in cl or "desc" in cl:
-                rename_map[c] = "Item"
-            elif cl in ["amount", "amound"]:
-                rename_map[c] = "Amound"
-            elif cl == "debit":
-                rename_map[c] = "Debit"
-            elif cl == "credit":
-                rename_map[c] = "Credit"
-        df = df.rename(columns=rename_map)
-
-        for req_col in ['Date', 'Item', 'Debit', 'Credit']:
-            if req_col not in df.columns:
-                df[req_col] = 0 if req_col in ['Debit', 'Credit'] else ""
-
-        df['Item'] = df['Item'].fillna("").astype(str).str.strip()
-        df = df[df['Item'] != ""].copy()
-
-        df['Date'] = parse_mixed_dates(df['Date'])
-        df['Debit'] = pd.to_numeric(df['Debit'], errors='coerce').fillna(0)
-        df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0)
-
-        if 'Amound' in df.columns:
-            amt_num = pd.to_numeric(df['Amound'], errors='coerce').fillna(0)
-            mask_zero = (df['Debit'] == 0) & (df['Credit'] == 0) & (amt_num > 0)
-            df.loc[mask_zero, 'Debit'] = amt_num[mask_zero]
-
-        df = df[~((df['Debit'] == 0) & (df['Credit'] == 0))].copy()
+        df = normalize_expense_df(df)
         return filter_rows_for_user(df, current_user)
-    except Exception:
+    except Exception as e:
+        st.session_state["last_data_error"] = f"CSV load_data: {e}"
         return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
 
 @st.cache_data(ttl=5)
@@ -1141,22 +1200,23 @@ def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buste
 
     if DIRECT_WEB_APP_URL and u:
         try:
-            resp = requests.post(
-                DIRECT_WEB_APP_URL,
-                json={"action": "get_user_debts", "sender": u, "email": u},
-                timeout=15
-            )
-            res = resp.json()
-            if res.get("ok") and isinstance(res.get("rows"), list):
+            ok, res = post_to_web_app({"action": "get_user_debts", "sender": u, "email": u}, timeout=15)
+            if ok and isinstance(res, dict) and res.get("ok") and isinstance(res.get("rows"), list):
                 rows = res.get("rows", [])
                 if not rows:
                     return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
                 df = pd.DataFrame(rows)
-                df.columns = df.columns.str.strip()
-                df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce').fillna(0)
+                df.columns = [str(c).strip() for c in df.columns]
+                if 'Amount' not in df.columns:
+                    df['Amount'] = 0.0
+                if 'Status' not in df.columns:
+                    df['Status'] = "Pending"
+                if 'ID' not in df.columns:
+                    df['ID'] = [str(i + 1) for i in range(len(df))]
+                df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce').fillna(0.0)
                 return df
-        except Exception:
-            pass
+        except Exception as e:
+            st.session_state["last_data_error"] = f"WebApp get_user_debts: {e}"
 
     try:
         target_csv = (csv_url or DIRECT_CSV_URL or "").strip()
@@ -1164,10 +1224,17 @@ def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buste
             return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
         sep = "&" if "?" in target_csv else "?"
         df = pd.read_csv(f"{target_csv}{sep}r={random.randint(1,999999)}_{cache_buster}")
-        df.columns = df.columns.str.strip()
-        df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce').fillna(0)
+        df.columns = [str(c).strip() for c in df.columns]
+        if 'Amount' not in df.columns:
+            df['Amount'] = 0.0
+        if 'Status' not in df.columns:
+            df['Status'] = "Pending"
+        if 'ID' not in df.columns:
+            df['ID'] = [str(i + 1) for i in range(len(df))]
+        df['Amount'] = pd.to_numeric(df['Amount'], errors='coerce').fillna(0.0)
         return filter_rows_for_user(df, current_user)
-    except Exception:
+    except Exception as e:
+        st.session_state["last_data_error"] = f"CSV load_debts_data: {e}"
         return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
 
 def refresh_user_sheet_cache():
@@ -1178,7 +1245,7 @@ def get_real_time_sheet_balance(username: str, fallback_bal: float = 0.0) -> flo
     if not u:
         return float(fallback_bal or 0.0)
 
-    time.sleep(0.6)
+    time.sleep(0.8)
     refresh_user_sheet_cache()
     fresh_df = load_data(
         DIRECT_CSV_URL,
@@ -1187,8 +1254,8 @@ def get_real_time_sheet_balance(username: str, fallback_bal: float = 0.0) -> flo
         cache_buster=random.randint(1000, 999999)
     )
     if fresh_df is not None and not fresh_df.empty:
-        c_sum = float(pd.to_numeric(fresh_df["Credit"], errors="coerce").fillna(0).sum())
-        d_sum = float(pd.to_numeric(fresh_df["Debit"], errors="coerce").fillna(0).sum())
+        c_sum = float(pd.to_numeric(fresh_df["Credit"], errors="coerce").fillna(0.0).sum())
+        d_sum = float(pd.to_numeric(fresh_df["Debit"], errors="coerce").fillna(0.0).sum())
         return c_sum - d_sum
 
     return float(fallback_bal or 0.0)
@@ -1222,37 +1289,51 @@ def create_pdf(df):
     except Exception:
         return None
 
+def save_single_sheet_row(item, amount, category="Others", entry_type="Debit", entry_date=None):
+    curr_u = st.session_state.get("user", "").strip().lower()
+    if not get_user_flags(curr_u).get("sheet_enabled", True):
+        return False, "Sheet access is currently turned off by Admin for this account.", None
+
+    eng_item = translate_to_english_label(item, "Expense")
+    eng_cat = translate_to_english_label(category, "Others")
+    eng_date = format_english_datetime(entry_date)
+    amt_num = float(amount or 0.0)
+    if amt_num <= 0:
+        return False, "Amount must be greater than 0.", None
+
+    payload = {
+        "action": "add_entry",
+        "item": eng_item,
+        "amount": amt_num,
+        "category": eng_cat,
+        "type": entry_type,
+        "date": eng_date,
+        "sender": curr_u,
+        "email": curr_u
+    }
+    if DIRECT_WEB_APP_URL:
+        ok_post, res = post_to_web_app(payload, timeout=15)
+        if not ok_post:
+            return False, res.get("error", "Failed to save to Google Sheet."), None
+        if isinstance(res, dict) and res.get("sheetUrl"):
+            st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
+
+    approx_bal = compute_updated_balance(amt_num, entry_type)
+    st.session_state.current_balance = approx_bal
+    return True, f"{eng_item} - ₹{amt_num:,.2f} ({entry_type})", approx_bal
+
 def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None):
     try:
         curr_u = st.session_state.get("user", "").strip().lower()
-        if not get_user_flags(curr_u).get("sheet_enabled", True):
-            return False, "Sheet access is currently turned off by Admin for this account."
+        ok, status_or_desc, approx_bal = save_single_sheet_row(item, amount, category, type, entry_date)
+        if not ok:
+            return False, status_or_desc
+
+        real_bal = get_real_time_sheet_balance(curr_u, fallback_bal=approx_bal if approx_bal is not None else 0.0)
+        st.session_state.current_balance = real_bal
         eng_item = translate_to_english_label(item, "Expense")
-        eng_cat = translate_to_english_label(category, "Others")
         eng_date = format_english_datetime(entry_date)
         amt_num = float(amount or 0.0)
-        payload = {
-            "action": "add_entry",
-            "item": eng_item,
-            "amount": amt_num,
-            "category": eng_cat,
-            "type": type,
-            "date": eng_date,
-            "sender": curr_u,
-            "email": curr_u
-        }
-        if DIRECT_WEB_APP_URL:
-            resp = requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
-            try:
-                res = resp.json()
-                if isinstance(res, dict) and res.get("sheetUrl"):
-                    st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
-            except Exception:
-                pass
-
-        approx_bal = compute_updated_balance(amt_num, type)
-        real_bal = get_real_time_sheet_balance(curr_u, fallback_bal=approx_bal)
-        st.session_state.current_balance = real_bal
 
         send_whatsapp_auto(
             f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{real_bal:,.2f}*\n📅 Date: {eng_date}"
@@ -1260,6 +1341,44 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         return True, f"Entry saved to your sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{real_bal:,.2f}"
     except Exception as e:
         return False, f"Failed to save to sheet: {str(e)}"
+
+def add_bulk_entries(items_list):
+    try:
+        curr_u = st.session_state.get("user", "").strip().lower()
+        if not get_user_flags(curr_u).get("sheet_enabled", True):
+            return False, "Sheet access is currently turned off by Admin for this account."
+        if not items_list:
+            return False, "No items selected to save."
+
+        saved_lines = []
+        for row in items_list:
+            itm = row.get("item", "Expense")
+            amt = float(row.get("amount", 0) or 0)
+            cat = row.get("category", "Others")
+            ty = row.get("type", "Debit")
+            dt_v = row.get("date")
+            if amt > 0:
+                ok, desc_txt, _ = save_single_sheet_row(itm, amt, cat, ty, dt_v)
+                if ok:
+                    saved_lines.append(f"• {desc_txt}")
+
+        if not saved_lines:
+            return False, "No valid items with positive amounts were saved."
+
+        real_bal = get_real_time_sheet_balance(
+            curr_u,
+            fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0)
+        )
+        st.session_state.current_balance = real_bal
+
+        send_whatsapp_auto(
+            f"🧾 *Bill Items Added ({len(saved_lines)} items)*\n👤 User: {curr_u}\n"
+            + "\n".join(saved_lines[:15])
+            + f"\n💳 *Available Balance: ₹{real_bal:,.2f}*"
+        )
+        return True, f"Saved {len(saved_lines)} bill items to your Google Sheet! | Balance: ₹{real_bal:,.2f}"
+    except Exception as e:
+        return False, f"Failed to save bill items: {str(e)}"
 
 def add_debt_via_ai(name, type, amount, date=None):
     try:
@@ -1280,7 +1399,9 @@ def add_debt_via_ai(name, type, amount, date=None):
             "email": curr_u
         }
         if DIRECT_WEB_APP_URL:
-            requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
+            ok_post, res = post_to_web_app(payload, timeout=15)
+            if not ok_post:
+                return False, res.get("error", "Failed to save debt.")
 
         curr_bal = get_real_time_sheet_balance(curr_u, fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0))
         st.session_state.current_balance = curr_bal
@@ -1303,7 +1424,7 @@ def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
         matched_amt = None
 
         if df_debts is not None and not df_debts.empty:
-            pend = df_debts[df_debts["Status"] == "Pending"].copy() if "Status" in df_debts.columns else df_debts.copy()
+            pend = df_debts[df_debts["Status"].astype(str).str.strip().str.lower() == "pending"].copy() if "Status" in df_debts.columns else df_debts.copy()
             if not pend.empty:
                 if target_id:
                     id_match = pend[pend["ID"].astype(str).str.strip() == target_id]
@@ -1340,7 +1461,9 @@ def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
             "email": curr_u
         }
         if DIRECT_WEB_APP_URL:
-            requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
+            ok_post, res = post_to_web_app(payload, timeout=15)
+            if not ok_post:
+                return False, res.get("error", "Failed to settle debt.")
 
         amt_str = f" (₹{matched_amt:,.2f})" if matched_amt is not None else ""
         curr_bal = get_real_time_sheet_balance(curr_u, fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0))
@@ -1500,7 +1623,7 @@ else:
     """, unsafe_allow_html=True)
 
     df = load_data(DIRECT_CSV_URL, current_user=st.session_state.user, sheet_enabled=user_flags["sheet_enabled"])
-    t_in, t_out = (df['Credit'].sum(), df['Debit'].sum()) if not df.empty else (0.0, 0.0)
+    t_in, t_out = (float(df['Credit'].sum()), float(df['Debit'].sum())) if not df.empty else (0.0, 0.0)
     bal = float(t_in - t_out)
     st.session_state.current_balance = bal
 
@@ -1671,22 +1794,58 @@ else:
             st.session_state.preset_type = v_type
 
         st.markdown("---")
-        st.subheader("📸 Scan Receipt (AI)")
-        uploaded_receipt = st.file_uploader("Upload a receipt image", type=["jpg", "jpeg", "png"])
-        
+        st.subheader("📸 Scan Receipt / Bill (AI)")
+        uploaded_receipt = st.file_uploader("Upload a receipt or bill image", type=["jpg", "jpeg", "png"])
+
         if uploaded_receipt is not None:
             st.image(uploaded_receipt, caption="Uploaded Receipt", width=250)
-            if st.button("Scan & Auto-Fill"):
-                with st.spinner("Scanning receipt..."):
+            if st.button("Scan & Extract All Items"):
+                with st.spinner("Scanning all bill items..."):
                     scan_data = scan_receipt_with_ai(uploaded_receipt)
                     if "error" in scan_data:
                         st.error(f"Error: {scan_data['error']}")
+                        st.session_state.scanned_receipt_items = []
                     else:
-                        st.success("Scanned successfully! Check the form below.")
-                        st.session_state.preset_desc = scan_data.get('item', 'Expense')
-                        st.session_state.preset_amt = str(scan_data.get('amount', ''))
-                        st.session_state.preset_cat = scan_data.get('category', 'Others')
+                        extracted = scan_data.get("items", [])
+                        st.session_state.scanned_receipt_items = extracted
+                        if extracted:
+                            total_bill = sum(float(x.get("amount", 0) or 0) for x in extracted)
+                            st.success(f"Found {len(extracted)} items! Total: ₹{total_bill:,.2f}")
                         st.rerun()
+
+        if st.session_state.scanned_receipt_items:
+            st.markdown("#### 📋 Extracted Bill Items")
+            bill_items = st.session_state.scanned_receipt_items
+            bill_total = sum(float(x.get("amount", 0) or 0) for x in bill_items)
+            st.info(f"**Items Count:** {len(bill_items)} | **Bill Total:** ₹{bill_total:,.2f}")
+
+            for idx, b_row in enumerate(bill_items):
+                rc1, rc2, rc3, rc4 = st.columns([3, 2, 2, 1.5])
+                rc1.write(f"**{b_row.get('item', 'Expense')}**")
+                rc2.write(f"₹{float(b_row.get('amount', 0) or 0):,.2f}")
+                rc3.write(f"{b_row.get('category', 'Others')}")
+                if rc4.button("Use", key=f"use_bill_item_{idx}"):
+                    st.session_state.preset_desc = str(b_row.get("item", "Expense"))
+                    st.session_state.preset_amt = str(b_row.get("amount", ""))
+                    st.session_state.preset_cat = str(b_row.get("category", "Others"))
+                    st.session_state.preset_type = "Debit"
+                    st.rerun()
+
+            b_col1, b_col2 = st.columns(2)
+            if b_col1.button("💾 Save All Bill Items to Sheet", key="save_all_bill_items"):
+                with st.spinner("Saving all bill items to Google Sheet..."):
+                    ok_bulk, msg_bulk = add_bulk_entries(bill_items)
+                    if ok_bulk:
+                        st.session_state.scanned_receipt_items = []
+                        st.success(msg_bulk)
+                        time.sleep(1)
+                        st.rerun()
+                    else:
+                        st.error(msg_bulk)
+
+            if b_col2.button("🗑️ Clear Scanned Bill", key="clear_scanned_bill"):
+                st.session_state.scanned_receipt_items = []
+                st.rerun()
 
         st.markdown("---")
         st.caption("⚡ Quick Presets (ഒറ്റ ടാപ്പിൽ ഫോമിൽ ഫിൽ ചെയ്യാം):")
@@ -1729,46 +1888,22 @@ else:
                         st.error("❌ Sheet access is turned off by Admin for this account.")
                     else:
                         am = float(am_str.strip().replace(',', ''))
-                        if not st.session_state.entry_saved_flag:
-                            curr_u = st.session_state.user.strip().lower()
-                            eng_it = translate_to_english_label(it, "Expense")
-                            eng_dt = format_english_datetime()
-                            payload = {
-                                "action": "add_entry",
-                                "item": eng_it,
-                                "amount": am,
-                                "category": cat,
-                                "type": ty,
-                                "date": eng_dt,
-                                "sender": curr_u,
-                                "email": curr_u
-                            }
-                            if DIRECT_WEB_APP_URL:
-                                resp = requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
-                                try:
-                                    res = resp.json()
-                                    if isinstance(res, dict) and res.get("sheetUrl"):
-                                        st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
-                                except Exception:
-                                    pass
-
-                            approx_bal = compute_updated_balance(am, ty)
-                            real_bal = get_real_time_sheet_balance(curr_u, fallback_bal=approx_bal)
-                            st.session_state.current_balance = real_bal
-
-                            send_whatsapp_auto(
-                                f"✅ *Expense Entry*\n👤 User: {curr_u}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{real_bal:,.2f}*\n📅 {eng_dt}"
-                            )
-
-                            st.session_state.preset_desc = ""
-                            st.session_state.preset_amt = ""
-                            st.session_state.preset_cat = "Others"
-                            st.session_state.preset_type = "Debit"
-                            st.session_state.entry_saved_flag = True
-                            st.success("Saved to your Google Sheet! ✅")
-                            time.sleep(1)
-                            st.session_state.entry_saved_flag = False
-                            st.rerun()
+                        if am <= 0:
+                            st.error("Please enter a valid amount greater than 0.")
+                        elif not st.session_state.entry_saved_flag:
+                            ok_s, msg_s = add_new_entry(it, am, cat, ty, format_english_datetime())
+                            if ok_s:
+                                st.session_state.preset_desc = ""
+                                st.session_state.preset_amt = ""
+                                st.session_state.preset_cat = "Others"
+                                st.session_state.preset_type = "Debit"
+                                st.session_state.entry_saved_flag = True
+                                st.success("Saved to your Google Sheet! ✅")
+                                time.sleep(1)
+                                st.session_state.entry_saved_flag = False
+                                st.rerun()
+                            else:
+                                st.error(msg_s)
                 except Exception as e:
                     st.error(f"Error! Valid amount required. {e}")
 
@@ -1927,7 +2062,7 @@ else:
             else:
                 sel_m = st.selectbox("Select Month", months)
                 m_df = df_rep[df_rep['Month'] == sel_m].copy()
-                m_deb, m_crd = m_df['Debit'].sum(), m_df['Credit'].sum()
+                m_deb, m_crd = float(m_df['Debit'].sum()), float(m_df['Credit'].sum())
 
                 if page == "📊 Report":
                     st.title("Monthly Expense Analysis")
@@ -1936,7 +2071,7 @@ else:
                     c2.markdown(f'<div class="glass-card"><h3 style="color:#FF3131;">Expense</h3><h1 style="color:#FF3131;">₹{m_deb:,.2f}</h1></div>', unsafe_allow_html=True)
                     c3.markdown(f'<div class="glass-card"><h3 style="color:#FFD700;">Savings</h3><h1 style="color:#FFD700;">₹{m_crd - m_deb:,.2f}</h1></div>', unsafe_allow_html=True)
 
-                    m_df['Cat'] = m_df['Item'].apply(lambda x: x.split(':')[0] if ':' in str(x) else 'Others')
+                    m_df['Cat'] = m_df['Item'].apply(categorize_item_label)
                     st.plotly_chart(px.pie(m_df[m_df['Debit'] > 0], values='Debit', names='Cat', hole=0.4), use_container_width=True)
 
                 clean_df = m_df.drop(columns=['Month'], errors='ignore')
@@ -1963,10 +2098,11 @@ else:
         with tab1:
             st.subheader("Active Debts & Loans")
             if not df_debts.empty:
-                pending_df = df_debts[df_debts['Status'] == "Pending"]
-                total_lent = pending_df[pending_df['Type'].str.contains("Lent", na=False)]['Amount'].sum()
-                total_borrowed = pending_df[pending_df['Type'].str.contains("Borrowed", na=False)]['Amount'].sum()
+                pending_df = df_debts[df_debts['Status'].astype(str).str.strip().str.lower() == "pending"]
+                total_lent = float(pending_df[pending_df['Type'].astype(str).str.contains("Lent", case=False, na=False)]['Amount'].sum())
+                total_borrowed = float(pending_df[pending_df['Type'].astype(str).str.contains("Borrowed", case=False, na=False)]['Amount'].sum())
             else:
+                pending_df = pd.DataFrame()
                 total_lent, total_borrowed = 0.0, 0.0
 
             col_a, col_b = st.columns(2)
@@ -1977,27 +2113,31 @@ else:
 
             if not user_flags["sheet_enabled"]:
                 st.warning("🚫 Sheet access is turned off by Admin for this account.")
-            elif df_debts.empty or len(df_debts[df_debts['Status'] == "Pending"]) == 0:
+            elif pending_df.empty:
                 st.info("No pending debts available.")
             else:
-                pending_items = df_debts[df_debts['Status'] == "Pending"].to_dict('records')
-                for debt in pending_items:
+                pending_items = pending_df.to_dict('records')
+                for idx_d, debt in enumerate(pending_items):
                     with st.container():
                         c1, c2, c3, c4, c5 = st.columns([2, 2, 2, 2, 2])
-                        c1.write(f"**{debt['Name']}**")
-                        c2.write(f"{debt['Type']}")
-                        c3.write(f"**₹{debt['Amount']:,.2f}**")
-                        c4.write(f"{str(debt['Date']).split(' ')[0]}")
+                        c1.write(f"**{debt.get('Name', 'Person')}**")
+                        c2.write(f"{debt.get('Type', '')}")
+                        c3.write(f"**₹{float(debt.get('Amount', 0) or 0):,.2f}**")
+                        c4.write(f"{str(debt.get('Date', '')).split(' ')[0]}")
 
-                        if c5.button("✅ Settle", key=f"settle_cloud_{debt['ID']}"):
+                        d_id_val = str(debt.get('ID', idx_d)).strip()
+                        if c5.button("✅ Settle", key=f"settle_cloud_{d_id_val}_{idx_d}"):
                             try:
-                                payload = {"action": "settle_debt", "id": debt['ID'], "sender": st.session_state.user, "email": st.session_state.user}
+                                payload = {"action": "settle_debt", "id": d_id_val, "name": debt.get('Name', ''), "sender": st.session_state.user, "email": st.session_state.user}
                                 if DIRECT_WEB_APP_URL:
-                                    requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
-                                    refresh_user_sheet_cache()
-                                st.success(f"Settled debt for {debt['Name']}.")
-                                time.sleep(1)
-                                st.rerun()
+                                    ok_p, res_p = post_to_web_app(payload, timeout=15)
+                                    if not ok_p:
+                                        st.error(res_p.get("error", "Failed to settle debt."))
+                                    else:
+                                        refresh_user_sheet_cache()
+                                        st.success(f"Settled debt for {debt.get('Name', 'Person')}.")
+                                        time.sleep(1)
+                                        st.rerun()
                             except Exception as e:
                                 st.error(f"Error: {e}")
                         st.markdown("<hr style='margin: 5px 0; border-color: rgba(255,255,255,0.1);'>", unsafe_allow_html=True)
@@ -2029,15 +2169,17 @@ else:
                                 "email": st.session_state.user
                             }
                             if DIRECT_WEB_APP_URL:
-                                requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
-                                refresh_user_sheet_cache()
-                            send_whatsapp_auto(
-                                f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{d_amount:,.2f}\n💳 *Available Balance: ₹{bal:,.2f}*"
-                            )
-
-                            st.success("Debt saved successfully! ✅")
-                            time.sleep(1)
-                            st.rerun()
+                                ok_p, res_p = post_to_web_app(payload, timeout=15)
+                                if not ok_p:
+                                    st.error(res_p.get("error", "Failed to save debt."))
+                                else:
+                                    refresh_user_sheet_cache()
+                                    send_whatsapp_auto(
+                                        f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{d_amount:,.2f}\n💳 *Available Balance: ₹{bal:,.2f}*"
+                                    )
+                                    st.success("Debt saved successfully! ✅")
+                                    time.sleep(1)
+                                    st.rerun()
                         except Exception as e:
                             st.error(f"Failed to save: {e}")
 
@@ -2045,12 +2187,15 @@ else:
             st.subheader("Settled History")
             if not user_flags["sheet_enabled"]:
                 st.warning("🚫 Sheet access is turned off by Admin for this account.")
-            elif df_debts.empty or len(df_debts[df_debts['Status'] == "Settled"]) == 0:
+            elif df_debts.empty:
                 st.info("No settled records available.")
             else:
-                settled_df = df_debts[df_debts['Status'] == "Settled"]
-                for _, item in settled_df.iterrows():
-                    st.write(f"✔️ **{item['Name']}** - {item['Type']} - ₹{item['Amount']:,.2f} (Date: {str(item['Date']).split(' ')[0]})")
+                settled_df = df_debts[df_debts['Status'].astype(str).str.strip().str.lower() == "settled"]
+                if settled_df.empty:
+                    st.info("No settled records available.")
+                else:
+                    for _, item in settled_df.iterrows():
+                        st.write(f"✔️ **{item.get('Name', '')}** - {item.get('Type', '')} - ₹{float(item.get('Amount', 0) or 0):,.2f} (Date: {str(item.get('Date', '')).split(' ')[0]})")
 
     # --- MY AI BUDDY ---
     elif page == "🧠 My AI Buddy":
@@ -2163,7 +2308,7 @@ else:
         prompt = st.chat_input("Type or speak in Malayalam, English, Arabic, or Hindi...", key="ai_chat_box")
 
         final_prompt = None
-        if v_raw and v_raw.strip() and v_raw.strip() != st.session_state.last_voice_text:
+        if v_raw and v_raw.strip():
             st.session_state.last_voice_text = v_raw.strip()
             st.session_state.last_heard_text = v_raw.strip()
             st.session_state.ai_chat_key_id += 1
@@ -2333,4 +2478,4 @@ else:
                         except Exception as e:
                             fallback_err = f"⚠️ AI service error: {e}"
                             st.warning(fallback_err)
-                            st.session_state.ai_chat_history.append({"role": "assistant", "content": fallback_err}) 
+                            st.session_state.ai_chat_history.append({"role": "assistant", "content": fallback_err})
