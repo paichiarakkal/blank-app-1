@@ -415,75 +415,241 @@ def clear_persistent_login():
         del st.query_params["session"]
 
 # ============================================
-# 🎨 3D GLASSMORPHISM + COMPACT MOBILE CSS
+# 🎨 FINTECH GLOW UI + COMPACT MOBILE CSS
 # ============================================
 st.markdown(f"""
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap');
+
+    html, body, [class*="css"] {{
+        font-family: 'Poppins', sans-serif !important;
+    }}
+
     [data-testid="stAppViewContainer"] {{ 
-        background-image: linear-gradient(rgba(10, 10, 25, 0.85), rgba(10, 10, 25, 0.95)), url("{BG_IMAGE_URL}"); 
-        background-size: cover; background-attachment: fixed; background-position: center;
+        background: radial-gradient(circle at top right, rgba(255, 215, 0, 0.12), transparent 40%),
+                    radial-gradient(circle at bottom left, rgba(0, 212, 255, 0.12), transparent 45%),
+                    linear-gradient(160deg, rgba(8, 10, 22, 0.94), rgba(14, 18, 36, 0.97)),
+                    url("{BG_IMAGE_URL}"); 
+        background-size: cover;
+        background-attachment: fixed;
+        background-position: center;
     }}
+
+    [data-testid="stHeader"] {{
+        background: transparent !important;
+    }}
+
     [data-testid="stSidebar"] {{ 
-        background: rgba(20, 20, 35, 0.6) !important; backdrop-filter: blur(15px);
-        border-right: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 5px 0 15px rgba(0,0,0,0.5);
+        background: linear-gradient(180deg, rgba(16, 20, 38, 0.88), rgba(10, 12, 24, 0.95)) !important; 
+        backdrop-filter: blur(20px);
+        border-right: 1px solid rgba(255, 215, 0, 0.15); 
+        box-shadow: 8px 0 25px rgba(0,0,0,0.6);
     }}
+
+    .app-top-header {{
+        background: linear-gradient(135deg, rgba(255, 215, 0, 0.15), rgba(255, 140, 0, 0.05));
+        border: 1px solid rgba(255, 215, 0, 0.25);
+        border-radius: 16px;
+        padding: 12px 18px;
+        margin-bottom: 14px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }}
+    .app-brand-title {{
+        font-size: 18px;
+        font-weight: 800;
+        background: linear-gradient(90deg, #FFD700, #FFA500, #FFF3B0);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        letter-spacing: 1px;
+    }}
+    .app-user-pill {{
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        padding: 4px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        color: #E2E8F0;
+    }}
+
     .stButton>button {{ 
-        background: linear-gradient(135deg, #FFD700, #FFA500); color: #000; border-radius: 12px; 
-        font-weight: bold; width: 100%; border: none; padding: 10px;
-        box-shadow: 0 4px 15px rgba(255, 215, 0, 0.4), inset 0 -3px 0 rgba(0,0,0,0.2);
+        background: linear-gradient(135deg, #FFD700 0%, #FF9900 100%); 
+        color: #0B0F19 !important; 
+        border-radius: 14px; 
+        font-weight: 700 !important; 
+        width: 100%; 
+        border: 1px solid rgba(255, 255, 255, 0.3); 
+        padding: 10px 14px;
+        box-shadow: 0 4px 15px rgba(255, 180, 0, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.6);
+        transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }}
+    .stButton>button:hover {{ 
+        transform: translateY(-2px) scale(1.01); 
+        box-shadow: 0 8px 25px rgba(255, 180, 0, 0.55); 
+    }}
+    .stButton>button:active {{
+        transform: scale(0.98);
+    }}
+
+    [data-testid="stLinkButton"]>a {{
+        background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.35)) !important;
+        border: 1px solid rgba(16, 185, 129, 0.5) !important;
+        color: #6EE7B7 !important;
+        border-radius: 14px !important;
+        font-weight: 600 !important;
+        box-shadow: 0 4px 15px rgba(16, 185, 129, 0.2);
         transition: all 0.2s ease;
     }}
-    .stButton>button:hover {{ transform: translateY(-2px); box-shadow: 0 6px 20px rgba(255, 215, 0, 0.6); }}
-    .glass-card {{ background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 25px; box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37); margin-bottom: 25px; text-align: center; }}
-    .balance-banner {{ background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02)); backdrop-filter: blur(10px); padding: 30px; border-radius: 20px; border-left: 8px solid #FFD700; text-align: center; margin-bottom: 25px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }}
-    .category-box {{ background: rgba(0, 0, 0, 0.5); padding: 20px; border-radius: 15px; text-align: center; border-bottom: 4px solid #FFD700; margin-bottom: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }}
-    .category-box:hover {{ transform: scale(1.03); }}
-    .alert-banner {{ background: linear-gradient(90deg, #ff4d4d, #cc0000); color: white; padding: 15px; border-radius: 10px; text-align: center; font-weight: bold; margin-bottom: 20px; box-shadow: 0 4px 15px rgba(255, 77, 77, 0.4); }}
-    .login-card {{ background: rgba(20, 20, 35, 0.8); backdrop-filter: blur(20px); padding: 40px; border-radius: 20px; max-width: 450px; margin: auto; margin-top: 80px; border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 15px 35px rgba(0,0,0,0.6); }}
-    h1, h2, h3, p, label {{ color: #FFFFFF !important; font-weight: bold !important; text-shadow: 0 2px 4px rgba(0,0,0,0.5); }}
-    [data-testid="stChatMessage"] {{ background: rgba(32, 44, 51, 0.9) !important; border-radius: 15px !important; padding: 15px !important; margin-bottom: 10px !important; border: 1px solid rgba(255,255,255,0.05) !important; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }}
-    [data-testid="stChatInput"] {{ background-color: rgba(42, 57, 66, 0.92) !important; border-radius: 28px !important; border: 1px solid rgba(255,255,255,0.18) !important; padding: 4px 8px !important; }}
+    [data-testid="stLinkButton"]>a:hover {{
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px rgba(16, 185, 129, 0.4);
+    }}
+
+    .balance-banner {{ 
+        background: linear-gradient(135deg, rgba(30, 35, 60, 0.85) 0%, rgba(15, 18, 35, 0.95) 100%);
+        backdrop-filter: blur(18px); 
+        padding: 24px; 
+        border-radius: 22px; 
+        border: 1px solid rgba(255, 215, 0, 0.3);
+        border-left: 6px solid #FFD700; 
+        text-align: center; 
+        margin-bottom: 18px; 
+        box-shadow: 0 12px 35px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+        position: relative;
+        overflow: hidden;
+    }}
+
+    .glass-card {{ 
+        background: linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02)); 
+        backdrop-filter: blur(14px); 
+        border: 1px solid rgba(255, 255, 255, 0.12); 
+        border-radius: 20px; 
+        padding: 20px; 
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45); 
+        margin-bottom: 18px; 
+        text-align: center; 
+    }}
+
+    .category-box {{ 
+        background: linear-gradient(145deg, rgba(22, 27, 48, 0.85), rgba(12, 15, 28, 0.92)); 
+        padding: 16px; 
+        border-radius: 16px; 
+        text-align: center; 
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-bottom: 3px solid #FFD700; 
+        margin-bottom: 12px; 
+        box-shadow: 0 6px 18px rgba(0,0,0,0.4); 
+        transition: transform 0.2s ease, border-color 0.2s ease;
+    }}
+    .category-box:hover {{ 
+        transform: translateY(-3px); 
+        border-color: rgba(255, 215, 0, 0.5);
+    }}
+
+    .alert-banner {{ 
+        background: linear-gradient(90deg, rgba(220, 38, 38, 0.9), rgba(153, 27, 27, 0.95)); 
+        border: 1px solid rgba(252, 165, 165, 0.4);
+        color: white; 
+        padding: 12px 16px; 
+        border-radius: 14px; 
+        text-align: center; 
+        font-weight: 600; 
+        margin-bottom: 16px; 
+        box-shadow: 0 6px 20px rgba(220, 38, 38, 0.4); 
+    }}
+
+    .login-card {{ 
+        background: linear-gradient(160deg, rgba(20, 25, 45, 0.9), rgba(10, 12, 24, 0.96)); 
+        backdrop-filter: blur(24px); 
+        padding: 32px; 
+        border-radius: 24px; 
+        max-width: 440px; 
+        margin: auto; 
+        margin-top: 50px; 
+        border: 1px solid rgba(255, 215, 0, 0.25); 
+        box-shadow: 0 20px 50px rgba(0,0,0,0.75); 
+    }}
+
+    h1, h2, h3, p, label {{ 
+        color: #F8FAFC !important; 
+        text-shadow: 0 2px 6px rgba(0,0,0,0.4); 
+    }}
+
+    [data-testid="stChatMessage"] {{ 
+        background: rgba(24, 32, 52, 0.9) !important; 
+        border-radius: 16px !important; 
+        padding: 14px !important; 
+        margin-bottom: 10px !important; 
+        border: 1px solid rgba(255, 215, 0, 0.12) !important; 
+        box-shadow: 0 4px 14px rgba(0,0,0,0.35); 
+    }}
+    [data-testid="stChatInput"] {{ 
+        background-color: rgba(24, 32, 52, 0.95) !important; 
+        border-radius: 28px !important; 
+        border: 1px solid rgba(255, 215, 0, 0.3) !important; 
+        padding: 4px 10px !important; 
+    }}
     [data-testid="stChatInput"] textarea {{ color: white !important; }}
-    input, textarea, select {{ color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; background-color: rgba(0, 0, 0, 0.5) !important; border: 1px solid rgba(255, 255, 255, 0.2) !important; border-radius: 8px !important; }}
-    ::placeholder {{ color: #AAAAAA !important; }}
+
+    input, textarea, select {{ 
+        color: #FFFFFF !important; 
+        -webkit-text-fill-color: #FFFFFF !important; 
+        background-color: rgba(10, 14, 26, 0.75) !important; 
+        border: 1px solid rgba(255, 255, 255, 0.18) !important; 
+        border-radius: 12px !important; 
+    }}
+    input:focus, textarea:focus {{
+        border-color: #FFD700 !important;
+        box-shadow: 0 0 10px rgba(255, 215, 0, 0.25) !important;
+    }}
+    ::placeholder {{ color: #94A3B8 !important; }}
 
     /* Mobile-Friendly Compact View */
     @media (max-width: 768px) {{
         .block-container {{
-            padding-top: 1.2rem !important;
+            padding-top: 0.9rem !important;
             padding-bottom: 1rem !important;
-            padding-left: 0.75rem !important;
-            padding-right: 0.75rem !important;
+            padding-left: 0.65rem !important;
+            padding-right: 0.65rem !important;
+        }}
+        .app-top-header {{
+            padding: 10px 14px !important;
+            margin-bottom: 10px !important;
+        }}
+        .app-brand-title {{
+            font-size: 16px !important;
         }}
         .balance-banner {{
-            padding: 14px !important;
+            padding: 16px !important;
             margin-bottom: 12px !important;
-            border-radius: 14px !important;
+            border-radius: 18px !important;
         }}
         .balance-banner span:last-child {{
             font-size: 32px !important;
         }}
         .glass-card {{
-            padding: 12px !important;
+            padding: 14px !important;
             margin-bottom: 12px !important;
-            border-radius: 14px !important;
+            border-radius: 16px !important;
         }}
         .category-box {{
-            padding: 10px !important;
+            padding: 12px !important;
             margin-bottom: 8px !important;
         }}
         .stButton>button {{
-            padding: 8px 10px !important;
-            font-size: 14px !important;
-            border-radius: 10px !important;
+            padding: 8px 8px !important;
+            font-size: 13px !important;
+            border-radius: 12px !important;
         }}
         .login-card {{
             padding: 20px !important;
-            margin-top: 20px !important;
+            margin-top: 15px !important;
         }}
-        h1 {{ font-size: 22px !important; }}
-        h2 {{ font-size: 18px !important; }}
-        h3 {{ font-size: 16px !important; }}
+        h1 {{ font-size: 21px !important; }}
+        h2 {{ font-size: 17px !important; }}
+        h3 {{ font-size: 15px !important; }}
     }}
     </style>
 """, unsafe_allow_html=True)
@@ -916,7 +1082,7 @@ if not st.session_state.auth:
     _, mid, _ = st.columns([1, 2, 1])
     with mid:
         st.markdown('<div class="login-card">', unsafe_allow_html=True)
-        st.subheader("🔐 PAICHI EXPENSES")
+        st.subheader("💎 PAICHI EXPENSES")
 
         mode_tab1, mode_tab2 = st.tabs(["🔑 Login", "📝 Sign Up"])
 
@@ -1050,6 +1216,13 @@ else:
     RUNTIME_CTRL["active_users"][st.session_state.user] = datetime.now(GST).strftime("%d %b %Y %H:%M:%S")
     user_flags = get_user_flags(st.session_state.user)
 
+    st.markdown(f"""
+        <div class="app-top-header">
+            <span class="app-brand-title">💎 PAICHI EXPENSES</span>
+            <span class="app-user-pill">👤 {format_display_name(st.session_state.user)}</span>
+        </div>
+    """, unsafe_allow_html=True)
+
     df = load_data(DIRECT_CSV_URL, current_user=st.session_state.user, sheet_enabled=user_flags["sheet_enabled"])
     t_in, t_out = (df['Credit'].sum(), df['Debit'].sum()) if not df.empty else (0.0, 0.0)
     bal = float(t_in - t_out)
@@ -1153,12 +1326,27 @@ else:
         if not df.empty and 'Item' in df.columns:
             df['Cat'] = df['Item'].apply(categorize_item_label)
             cats = df.groupby('Cat')['Debit'].sum().to_dict()
+            cat_icons = {
+                "Food": "🍔",
+                "Shop": "🛒",
+                "Fish": "🐟",
+                "Travel": "⛽",
+                "Rent": "🏠",
+                "Others": "📦"
+            }
             col_count = 2 if st.session_state.get("compact_mode", True) else 3
             cols = st.columns(col_count)
             for idx, (c_name, c_amt) in enumerate(cats.items()):
                 if c_amt > 0:
+                    icon = cat_icons.get(c_name, "💳")
                     with cols[idx % col_count]:
-                        st.markdown(f'<div class="category-box"><span style="color:#aaa;">Total {c_name}</span><br><span style="font-size:22px; color:#FFF;">₹{c_amt:,.2f}</span></div>', unsafe_allow_html=True)
+                        st.markdown(f"""
+                            <div class="category-box">
+                                <div style="font-size:20px; margin-bottom:2px;">{icon}</div>
+                                <span style="color:#94A3B8; font-size:12px;">{c_name}</span><br>
+                                <span style="font-size:19px; font-weight:700; color:#FFF;">₹{c_amt:,.2f}</span>
+                            </div>
+                        """, unsafe_allow_html=True)
 
     # --- ADD ENTRY ---
     elif page == "💰 Add Entry":
