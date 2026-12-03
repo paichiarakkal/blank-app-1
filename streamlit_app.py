@@ -606,8 +606,56 @@ st.markdown(f"""
     }}
     ::placeholder {{ color: #94A3B8 !important; }}
 
-    /* Mobile-Friendly Compact View */
+    /* Dark Glass FullCalendar Theme */
+    .fc {{
+        background: linear-gradient(145deg, rgba(18, 24, 46, 0.95), rgba(10, 14, 28, 0.98)) !important;
+        color: #F8FAFC !important;
+        padding: 14px !important;
+        border-radius: 18px !important;
+        border: 1px solid rgba(255, 215, 0, 0.22) !important;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6) !important;
+    }}
+    .fc a, .fc-col-header-cell-cushion, .fc-daygrid-day-number {{
+        color: #E2E8F0 !important;
+        text-decoration: none !important;
+        font-weight: 600 !important;
+    }}
+    .fc-toolbar-title {{
+        color: #FFD700 !important;
+        font-weight: 700 !important;
+        font-size: 18px !important;
+    }}
+    .fc-daygrid-day.fc-day-today {{
+        background-color: rgba(255, 215, 0, 0.12) !important;
+    }}
+    .fc-button-primary {{
+        background: linear-gradient(135deg, #FFD700, #FF9900) !important;
+        border: none !important;
+        color: #0B0F19 !important;
+        font-weight: 700 !important;
+        border-radius: 8px !important;
+    }}
+    .fc-event {{
+        border: none !important;
+        border-radius: 4px !important;
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        padding: 1px 4px !important;
+        margin-top: 2px !important;
+    }}
+
+    /* Mobile-Friendly Compact View & Horizontal Row Fix */
     @media (max-width: 768px) {{
+        [data-testid="stHorizontalBlock"] {{
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            gap: 6px !important;
+            align-items: stretch !important;
+        }}
+        [data-testid="stHorizontalBlock"] > div {{
+            min-width: 0 !important;
+            flex: 1 1 0 !important;
+        }}
         .block-container {{
             padding-top: 0.9rem !important;
             padding-bottom: 1rem !important;
@@ -639,9 +687,10 @@ st.markdown(f"""
             margin-bottom: 8px !important;
         }}
         .stButton>button {{
-            padding: 8px 8px !important;
+            padding: 8px 4px !important;
             font-size: 13px !important;
             border-radius: 12px !important;
+            white-space: nowrap !important;
         }}
         .login-card {{
             padding: 20px !important;
@@ -1419,40 +1468,6 @@ else:
     elif page == "📅 Calendar":
         st.title("P&L Calendar View 📅")
 
-        st.markdown("""
-            <style>
-            .fc {
-                background-color: #ffffff !important;
-                color: #111111 !important;
-                padding: 12px;
-                border-radius: 14px;
-            }
-            .fc a, .fc-col-header-cell-cushion, .fc-daygrid-day-number {
-                color: #111111 !important;
-                text-decoration: none !important;
-                font-weight: 600 !important;
-            }
-            .fc-toolbar-title {
-                color: #111111 !important;
-                font-weight: 700 !important;
-            }
-            .fc-button-primary {
-                background-color: #e55353 !important;
-                border-color: #e55353 !important;
-                color: #ffffff !important;
-                font-weight: 700 !important;
-            }
-            .fc-event {
-                border: none !important;
-                border-radius: 3px !important;
-                font-size: 11px !important;
-                font-weight: 700 !important;
-                padding: 1px 3px !important;
-                margin-top: 2px !important;
-            }
-            </style>
-        """, unsafe_allow_html=True)
-
         if not user_flags["sheet_enabled"]:
             st.warning("🚫 Sheet access is turned off by Admin for this account.")
         elif df.empty:
@@ -1472,16 +1487,16 @@ else:
                     events.append({
                         "title": f"-₹{row['Debit']:,.0f}",
                         "start": row['DayKey'],
-                        "backgroundColor": "#d9383a",
-                        "borderColor": "#d9383a",
+                        "backgroundColor": "#ef4444",
+                        "borderColor": "#ef4444",
                         "textColor": "#ffffff"
                     })
                 if row['Credit'] > 0:
                     events.append({
                         "title": f"+₹{row['Credit']:,.0f}",
                         "start": row['DayKey'],
-                        "backgroundColor": "#2e8b57",
-                        "borderColor": "#2e8b57",
+                        "backgroundColor": "#10b981",
+                        "borderColor": "#10b981",
                         "textColor": "#ffffff"
                     })
 
