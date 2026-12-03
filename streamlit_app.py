@@ -859,9 +859,7 @@ def scan_receipt_with_ai(image_file):
                     ]
                 }
             ],
-            model="llama-3.2-11b-vision-preview",
-            temperature=0.1
-        )
+            model="meta-llama/llama-4-scout-17b-16e-instruct",)
         
         result_text = response.choices[0].message.content.strip()
         return json.loads(result_text)
