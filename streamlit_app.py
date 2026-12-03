@@ -2221,7 +2221,7 @@ else:
                                     *recent_ctx,
                                     {"role": "user", "content": final_prompt}
                                 ],
-                                max_tokens=600
+                                max_tokens=1500
                             )
 
                             raw_out = (resp.choices[0].message.content or "").strip()
@@ -2272,11 +2272,18 @@ else:
                                 st.rerun()
 
                             else:
-                                reply_txt = (
-                                    str(parsed_obj.get("reply", "")).strip()
-                                    if isinstance(parsed_obj, dict) and parsed_obj.get("reply")
-                                    else raw_out
-                                )
+                                reply_txt = ""
+                                if isinstance(parsed_obj, dict) and parsed_obj.get("reply"):
+                                    reply_txt = str(parsed_obj.get("reply", "")).strip()
+                                else:
+                                    m_rep = re.search(r'"reply"\s*:\s*"(.*)', raw_out, re.DOTALL)
+                                    if m_rep:
+                                        extracted = m_rep.group(1)
+                                        extracted = re.sub(r'"\s*\}\s*$', "", extracted.strip())
+                                        reply_txt = extracted.replace('\\n', '\n').replace('\\"', '"').strip()
+                                    elif not raw_out.lstrip().startswith("{"):
+                                        reply_txt = raw_out
+
                                 if not reply_txt:
                                     reply_txt = f"Available Balance: ₹{bal:,.2f} (Total Credit: ₹{t_in:,.2f}, Total Debit: ₹{t_out:,.2f})."
                                 with st.chat_message("assistant"):
