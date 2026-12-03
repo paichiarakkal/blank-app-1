@@ -2333,4 +2333,4 @@ else:
                         except Exception as e:
                             fallback_err = f"⚠️ AI service error: {e}"
                             st.warning(fallback_err)
-                            st.session_state.ai_chat_history.append({"role": "assistant", "content": fallback_err})
+                            st.session_state.ai_chat_history.append({"role": "assistant", "content": fallback_err}) 
