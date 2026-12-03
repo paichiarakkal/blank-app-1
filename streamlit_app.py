@@ -1079,6 +1079,26 @@ def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buste
 def refresh_user_sheet_cache():
     st.cache_data.clear()
 
+def get_real_time_sheet_balance(username: str, fallback_bal: float = 0.0) -> float:
+    u = (username or "").strip().lower()
+    if not u:
+        return float(fallback_bal or 0.0)
+
+    time.sleep(0.6)
+    refresh_user_sheet_cache()
+    fresh_df = load_data(
+        DIRECT_CSV_URL,
+        current_user=u,
+        sheet_enabled=get_user_flags(u).get("sheet_enabled", True),
+        cache_buster=random.randint(1000, 999999)
+    )
+    if fresh_df is not None and not fresh_df.empty:
+        c_sum = float(pd.to_numeric(fresh_df["Credit"], errors="coerce").fillna(0).sum())
+        d_sum = float(pd.to_numeric(fresh_df["Debit"], errors="coerce").fillna(0).sum())
+        return c_sum - d_sum
+
+    return float(fallback_bal or 0.0)
+
 def create_pdf(df):
     try:
         pdf = FPDF()
@@ -1117,7 +1137,6 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         eng_cat = translate_to_english_label(category, "Others")
         eng_date = format_english_datetime(entry_date)
         amt_num = float(amount or 0.0)
-        new_bal = compute_updated_balance(amt_num, type)
         payload = {
             "action": "add_entry",
             "item": eng_item,
@@ -1136,12 +1155,15 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
                     st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
             except Exception:
                 pass
-            refresh_user_sheet_cache()
-        st.session_state.current_balance = new_bal
+
+        approx_bal = compute_updated_balance(amt_num, type)
+        real_bal = get_real_time_sheet_balance(curr_u, fallback_bal=approx_bal)
+        st.session_state.current_balance = real_bal
+
         send_whatsapp_auto(
-            f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 Date: {eng_date}"
+            f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{real_bal:,.2f}*\n📅 Date: {eng_date}"
         )
-        return True, f"Entry saved to your sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{new_bal:,.2f}"
+        return True, f"Entry saved to your sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{real_bal:,.2f}"
     except Exception as e:
         return False, f"Failed to save to sheet: {str(e)}"
 
@@ -1154,7 +1176,6 @@ def add_debt_via_ai(name, type, amount, date=None):
         eng_type = "Lent" if "Lent" in str(type) or "കൊടുത്ത" in str(type) else "Borrowed"
         eng_date_str = " ".join(format_english_datetime(date).split(" ")[0:3])
         amt_num = float(amount or 0.0)
-        curr_bal = float(st.session_state.get("current_balance", 0.0) or 0.0)
         payload = {
             "action": "add_debt",
             "name": eng_name,
@@ -1166,7 +1187,10 @@ def add_debt_via_ai(name, type, amount, date=None):
         }
         if DIRECT_WEB_APP_URL:
             requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
-            refresh_user_sheet_cache()
+
+        curr_bal = get_real_time_sheet_balance(curr_u, fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0))
+        st.session_state.current_balance = curr_bal
+
         send_whatsapp_auto(
             f"🤝 *AI Debt Added*\n👤 Person: {eng_name}\n📌 Type: {eng_type}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
         )
@@ -1223,10 +1247,11 @@ def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
         }
         if DIRECT_WEB_APP_URL:
             requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
-            refresh_user_sheet_cache()
 
         amt_str = f" (₹{matched_amt:,.2f})" if matched_amt is not None else ""
-        curr_bal = float(st.session_state.get("current_balance", 0.0) or 0.0)
+        curr_bal = get_real_time_sheet_balance(curr_u, fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0))
+        st.session_state.current_balance = curr_bal
+
         send_whatsapp_auto(
             f"✅ *AI Debt Settled*\n👤 Person: {matched_name}{amt_str}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
         )
@@ -1593,7 +1618,6 @@ else:
                             curr_u = st.session_state.user.strip().lower()
                             eng_it = translate_to_english_label(it, "Expense")
                             eng_dt = format_english_datetime()
-                            new_bal = compute_updated_balance(am, ty)
                             payload = {
                                 "action": "add_entry",
                                 "item": eng_it,
@@ -1612,10 +1636,13 @@ else:
                                         st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
                                 except Exception:
                                     pass
-                                refresh_user_sheet_cache()
-                            st.session_state.current_balance = new_bal
+
+                            approx_bal = compute_updated_balance(am, ty)
+                            real_bal = get_real_time_sheet_balance(curr_u, fallback_bal=approx_bal)
+                            st.session_state.current_balance = real_bal
+
                             send_whatsapp_auto(
-                                f"✅ *Expense Entry*\n👤 User: {curr_u}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 {eng_dt}"
+                                f"✅ *Expense Entry*\n👤 User: {curr_u}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{real_bal:,.2f}*\n📅 {eng_dt}"
                             )
 
                             st.session_state.preset_desc = ""
