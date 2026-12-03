@@ -415,7 +415,7 @@ def clear_persistent_login():
         del st.query_params["session"]
 
 # ============================================
-# 🎨 FINTECH GLOW UI + TOP HEADER OVERLAP FIX
+# 🎨 FINTECH GLOW UI + TOP HEADER OVERLAP FIX + ACTIVE QUICK NAV HIGHLIGHT
 # ============================================
 st.markdown(f"""
     <style>
@@ -492,6 +492,25 @@ st.markdown(f"""
     }}
     .stButton>button:active {{
         transform: scale(0.98);
+    }}
+
+    /* Active Quick Nav Button Highlight */
+    div[data-testid="stVerticalBlock"]:has(.active-qnav-marker) .stButton > button {{
+        background: linear-gradient(135deg, #FFF3B0 0%, #FFD700 50%, #FF8800 100%) !important;
+        color: #050811 !important;
+        border: 2px solid #FFFFFF !important;
+        box-shadow: 0 0 18px rgba(255, 215, 0, 0.85), inset 0 1px 2px rgba(255, 255, 255, 0.9) !important;
+        transform: translateY(-2px) scale(1.03) !important;
+        font-weight: 800 !important;
+    }}
+    div[data-testid="stVerticalBlock"]:has(.active-qnav-marker) .stButton > button::after {{
+        content: "";
+        display: block;
+        width: 60%;
+        height: 3px;
+        margin: 2px auto 0 auto;
+        border-radius: 999px;
+        background: #050811;
     }}
 
     [data-testid="stLinkButton"]>a {{
@@ -826,11 +845,14 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
     month_crd = 0.0
     month_deb = 0.0
     cat_summary_str = "No expense categories yet."
+    month_cat_summary_str = "No current month category expenses yet."
     recent_str = "No recent transactions."
+    all_tx_lines = []
 
     if not df_exp.empty and "Date" in df_exp.columns:
         valid_df = df_exp.dropna(subset=["Date"]).copy()
         if not valid_df.empty:
+            valid_df = valid_df.sort_values(by="Date", ascending=False)
             valid_df["DayKey"] = valid_df["Date"].dt.strftime("%Y-%m-%d")
             valid_df["MonthKey"] = valid_df["Date"].dt.strftime("%Y-%m")
             valid_df["Cat"] = valid_df["Item"].apply(categorize_item_label)
@@ -848,16 +870,34 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
             if cat_parts:
                 cat_summary_str = ", ".join(cat_parts)
 
-            tail_df = valid_df.sort_values(by="Date", ascending=False).head(8)
+            if not m_rows.empty:
+                m_cat_totals = m_rows.groupby("Cat")["Debit"].sum().to_dict()
+                m_cat_parts = [f"{k}: ₹{v:,.2f}" for k, v in m_cat_totals.items() if v > 0]
+                if m_cat_parts:
+                    month_cat_summary_str = ", ".join(m_cat_parts)
+
+            tail_df = valid_df.head(8)
             rec_list = []
             for _, r in tail_df.iterrows():
                 dt_lbl = r["Date"].strftime("%d %b %Y")
                 if float(r["Debit"]) > 0:
-                    rec_list.append(f"[{dt_lbl}] {r['Item']} - Debit ₹{float(r['Debit']):,.2f}")
+                    rec_list.append(f"[{dt_lbl}] {r['Item']} ({r['Cat']}) - Debit ₹{float(r['Debit']):,.2f}")
                 if float(r["Credit"]) > 0:
                     rec_list.append(f"[{dt_lbl}] {r['Item']} - Credit ₹{float(r['Credit']):,.2f}")
             if rec_list:
                 recent_str = " | ".join(rec_list)
+
+            for _, r in valid_df.head(60).iterrows():
+                dt_iso = r["Date"].strftime("%Y-%m-%d")
+                dt_disp = r["Date"].strftime("%d %b %Y")
+                deb_v = float(r["Debit"])
+                crd_v = float(r["Credit"])
+                cat_v = r["Cat"]
+                itm_v = str(r["Item"])
+                if deb_v > 0:
+                    all_tx_lines.append(f"{dt_iso} ({dt_disp}) | {cat_v} | {itm_v} | Debit: ₹{deb_v:,.2f}")
+                if crd_v > 0:
+                    all_tx_lines.append(f"{dt_iso} ({dt_disp}) | {cat_v} | {itm_v} | Credit: ₹{crd_v:,.2f}")
 
     safe_daily_spend = max(0.0, bal / remaining_days) if bal > 0 else 0.0
     month_net = month_crd - month_deb
@@ -871,8 +911,9 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
         if not pend.empty:
             lent_pending = float(pend[pend["Type"].astype(str).str.contains("Lent", case=False, na=False)]["Amount"].sum())
             borrowed_pending = float(pend[pend["Type"].astype(str).str.contains("Borrowed", case=False, na=False)]["Amount"].sum())
-            for _, dr in pend.head(8).iterrows():
-                debt_lines.append(f"{dr['Name']} ({dr['Type']}: ₹{float(dr['Amount']):,.2f})")
+            for _, dr in pend.head(20).iterrows():
+                d_id = dr.get("ID", "")
+                debt_lines.append(f"[ID: {d_id}] {dr['Name']} ({dr['Type']}: ₹{float(dr['Amount']):,.2f})")
 
     debt_summary_str = (
         f"Pending Lent (Receivable): ₹{lent_pending:,.2f}, Pending Borrowed (Payable): ₹{borrowed_pending:,.2f}, "
@@ -881,15 +922,18 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
     if debt_lines:
         debt_summary_str += " Items: " + ", ".join(debt_lines)
 
+    tx_ledger_str = "\n".join(all_tx_lines) if all_tx_lines else "No transactions available."
+
     return (
-        f"Current Date/Time (GST): {eng_now}. "
+        f"Current Date/Time (GST): {eng_now} (ISO Date: {today_str}). "
         f"Overall Totals -> Available Balance: ₹{bal:,.2f}, Total Credit: ₹{t_in:,.2f}, Total Debit: ₹{t_out:,.2f}. "
         f"Today ({now_gst.strftime('%d %b %Y')}) -> Today Credit: ₹{today_crd:,.2f}, Today Debit: ₹{today_deb:,.2f}, Today Net: ₹{today_net:,.2f}. "
-        f"Current Month ({now_gst.strftime('%B %Y')}) -> Month Credit: ₹{month_crd:,.2f}, Month Debit: ₹{month_deb:,.2f}, Month Net: ₹{month_net:,.2f}. "
+        f"Current Month ({now_gst.strftime('%B %Y')}) -> Month Credit: ₹{month_crd:,.2f}, Month Debit: ₹{month_deb:,.2f}, Month Net: ₹{month_net:,.2f}, Month Category Debits: {month_cat_summary_str}. "
         f"Daily Math & Budget -> Remaining days in month (including today): {remaining_days}, Suggested Safe Daily Spend (Available Balance / Remaining Days): ₹{safe_daily_spend:,.2f}/day. "
-        f"Category Debit Totals -> {cat_summary_str}. "
+        f"All-Time Category Debit Totals -> {cat_summary_str}. "
         f"Debts -> {debt_summary_str} "
-        f"Recent Transactions -> {recent_str}."
+        f"Recent Transactions -> {recent_str}. "
+        f"\nTRANSACTION LEDGER FOR DATE-RANGE & CATEGORY QUERIES (YYYY-MM-DD | Category | Item | Type/Amount):\n{tx_ledger_str}"
     )
 
 def send_whatsapp_auto(msg):
@@ -1130,6 +1174,66 @@ def add_debt_via_ai(name, type, amount, date=None):
     except Exception as e:
         return False, f"Failed to save debt: {str(e)}"
 
+def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
+    try:
+        curr_u = st.session_state.get("user", "").strip().lower()
+        if not get_user_flags(curr_u).get("sheet_enabled", True):
+            return False, "Sheet access is currently turned off by Admin for this account."
+
+        target_id = str(debt_id or "").strip()
+        matched_name = translate_to_english_label(person_name, "Person") if person_name else ""
+        matched_amt = None
+
+        if df_debts is not None and not df_debts.empty:
+            pend = df_debts[df_debts["Status"] == "Pending"].copy() if "Status" in df_debts.columns else df_debts.copy()
+            if not pend.empty:
+                if target_id:
+                    id_match = pend[pend["ID"].astype(str).str.strip() == target_id]
+                    if not id_match.empty:
+                        row0 = id_match.iloc[0]
+                        matched_name = str(row0.get("Name", matched_name or "Person"))
+                        matched_amt = float(row0.get("Amount", 0) or 0)
+
+                if not target_id and person_name:
+                    q_low = person_name.strip().lower()
+                    name_matches = pend[pend["Name"].astype(str).str.lower().str.contains(re.escape(q_low), na=False)]
+                    if name_matches.empty and matched_name:
+                        m_low = matched_name.lower()
+                        name_matches = pend[pend["Name"].astype(str).str.lower().str.contains(re.escape(m_low), na=False)]
+
+                    if not name_matches.empty:
+                        if amount is not None and float(amount) > 0:
+                            amt_matches = name_matches[name_matches["Amount"].astype(float) == float(amount)]
+                            chosen = amt_matches.iloc[0] if not amt_matches.empty else name_matches.iloc[0]
+                        else:
+                            chosen = name_matches.iloc[0]
+                        target_id = str(chosen.get("ID", "")).strip()
+                        matched_name = str(chosen.get("Name", matched_name))
+                        matched_amt = float(chosen.get("Amount", 0) or 0)
+
+        if not target_id and not matched_name:
+            return False, "No matching pending debt found to settle."
+
+        payload = {
+            "action": "settle_debt",
+            "id": target_id,
+            "name": matched_name,
+            "sender": curr_u,
+            "email": curr_u
+        }
+        if DIRECT_WEB_APP_URL:
+            requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
+            refresh_user_sheet_cache()
+
+        amt_str = f" (₹{matched_amt:,.2f})" if matched_amt is not None else ""
+        curr_bal = float(st.session_state.get("current_balance", 0.0) or 0.0)
+        send_whatsapp_auto(
+            f"✅ *AI Debt Settled*\n👤 Person: {matched_name}{amt_str}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
+        )
+        return True, f"Debt settled for {matched_name}{amt_str}."
+    except Exception as e:
+        return False, f"Failed to settle debt: {str(e)}"
+
 # --- 🔒 LOGIN, PERMANENT SINGLE-REGISTRATION SIGN UP & FORGOT PASSWORD (OTP) ---
 if not st.session_state.auth:
     _, mid, _ = st.columns([1, 2, 1])
@@ -1337,12 +1441,18 @@ else:
         q_cols = st.columns(len(quick_pages))
         for idx, q_item in enumerate(quick_pages):
             short_lbl = q_item.split(" ")[0]
-            if q_cols[idx].button(short_lbl, key=f"qnav_{idx}", help=q_item):
-                st.session_state.active_page = q_item
+            is_curr = (st.session_state.active_page == q_item)
+            with q_cols[idx]:
+                with st.container():
+                    if is_curr:
+                        st.markdown('<span class="active-qnav-marker" style="display:none;"></span>', unsafe_allow_html=True)
+                    if st.button(short_lbl, key=f"qnav_{idx}", help=q_item):
+                        st.session_state.active_page = q_item
+                        st.rerun()
         page = st.sidebar.radio("Menu", menu, index=menu.index(st.session_state.active_page))
         st.session_state.active_page = page
     else:
-        page = st.sidebar.radio("Menu", menu)
+        page = st.sidebar.radio("Menu", menu, index=menu.index(st.session_state.active_page))
         st.session_state.active_page = page
 
     if st.sidebar.button("Logout"):
@@ -1404,8 +1514,17 @@ else:
     # --- ADD ENTRY ---
     elif page == "💰 Add Entry":
         st.title("Smart Voice Entry 🎙️")
+
+        if "preset_desc" not in st.session_state:
+            st.session_state.preset_desc = ""
+        if "preset_amt" not in st.session_state:
+            st.session_state.preset_amt = ""
+        if "preset_cat" not in st.session_state:
+            st.session_state.preset_cat = "Others"
+        if "preset_type" not in st.session_state:
+            st.session_state.preset_type = "Debit"
+
         v_raw = speech_to_text(language='ml-IN', key='voice_v9')
-        v_cat, v_amt, v_desc, v_type = "Others", "", "", "Debit"
 
         if v_raw:
             raw = v_raw.lower().replace('.', '').replace(',', '')
@@ -1413,17 +1532,56 @@ else:
             v_amt = nums[0] if nums else ""
             raw_desc = re.sub(r'\d+', '', raw).strip()
             v_desc = translate_to_english_label(raw_desc, "Expense")
-            if any(x in raw for x in ["food", "tea", "coffee", "biryani", "ഭക്ഷണം", "ചായ", "കോഫി", "ഹോട്ടൽ", "ബിരിയാണി"]): v_cat = "Food"
-            elif any(x in raw for x in ["shop", "കട"]): v_cat = "Shop"
-            elif any(x in raw for x in ["fish", "chicken", "മീൻ", "ചിക്കൻ"]): v_cat = "Fish"
-            elif any(x in raw for x in ["travel", "petrol", "പെട്രോൾ", "വണ്ടി"]): v_cat = "Travel"
-            if any(x in raw for x in ["credit", "received", "salary", "കിട്ടി", "വന്നു", "തന്നു"]): v_type = "Credit"
+
+            v_cat = "Others"
+            if any(x in raw for x in ["food", "tea", "coffee", "biryani", "ഭക്ഷണം", "ചായ", "കോഫി", "ഹോട്ടൽ", "ബിരിയാണി"]):
+                v_cat = "Food"
+            elif any(x in raw for x in ["shop", "കട"]):
+                v_cat = "Shop"
+            elif any(x in raw for x in ["fish", "chicken", "മീൻ", "ചിക്കൻ"]):
+                v_cat = "Fish"
+            elif any(x in raw for x in ["travel", "petrol", "പെട്രോൾ", "വണ്ടി"]):
+                v_cat = "Travel"
+
+            v_type = "Credit" if any(x in raw for x in ["credit", "received", "salary", "കിട്ടി", "വന്നു", "തന്നു"]) else "Debit"
+
+            st.session_state.preset_desc = v_desc
+            st.session_state.preset_amt = str(v_amt)
+            st.session_state.preset_cat = v_cat
+            st.session_state.preset_type = v_type
+
+        st.caption("⚡ Quick Presets (ഒറ്റ ടാപ്പിൽ ഫോമിൽ ഫിൽ ചെയ്യാം):")
+        presets = [
+            {"label": "☕ Tea", "desc": "Tea", "amt": "5", "cat": "Food", "type": "Debit"},
+            {"label": "🍛 Food", "desc": "Food", "amt": "25", "cat": "Food", "type": "Debit"},
+            {"label": "⛽ Petrol", "desc": "Petrol", "amt": "50", "cat": "Travel", "type": "Debit"},
+            {"label": "🛒 Shop", "desc": "Shop", "amt": "20", "cat": "Shop", "type": "Debit"},
+        ]
+        p_cols = st.columns(len(presets) + 1)
+        for idx, pr in enumerate(presets):
+            if p_cols[idx].button(pr["label"], key=f"preset_btn_{idx}"):
+                st.session_state.preset_desc = pr["desc"]
+                st.session_state.preset_amt = pr["amt"]
+                st.session_state.preset_cat = pr["cat"]
+                st.session_state.preset_type = pr["type"]
+                st.rerun()
+
+        if p_cols[-1].button("🔄 Clear", key="preset_clear_btn"):
+            st.session_state.preset_desc = ""
+            st.session_state.preset_amt = ""
+            st.session_state.preset_cat = "Others"
+            st.session_state.preset_type = "Debit"
+            st.rerun()
+
+        cat_options = ["Food", "Shop", "Fish", "Travel", "Rent", "Others"]
+        curr_cat = st.session_state.preset_cat if st.session_state.preset_cat in cat_options else "Others"
+        curr_type_idx = 0 if st.session_state.preset_type == "Debit" else 1
 
         with st.form("entry_form", clear_on_submit=True):
-            it = st.text_input("Description", value=v_desc)
-            am_str = st.text_input("Amount", value=str(v_amt))
-            cat = st.selectbox("Category", ["Food", "Shop", "Fish", "Travel", "Rent", "Others"], index=["Food", "Shop", "Fish", "Travel", "Rent", "Others"].index(v_cat))
-            ty = st.radio("Type", ["Debit", "Credit"], horizontal=True, index=0 if v_type == "Debit" else 1)
+            it = st.text_input("Description", value=st.session_state.preset_desc)
+            am_str = st.text_input("Amount", value=str(st.session_state.preset_amt))
+            cat = st.selectbox("Category", cat_options, index=cat_options.index(curr_cat))
+            ty = st.radio("Type", ["Debit", "Credit"], horizontal=True, index=curr_type_idx)
 
             if st.form_submit_button("SAVE & NOTIFY"):
                 try:
@@ -1460,6 +1618,10 @@ else:
                                 f"✅ *Expense Entry*\n👤 User: {curr_u}\n📝 {eng_it}\n💰 ₹{am:,.2f}\n💳 *Available Balance: ₹{new_bal:,.2f}*\n📅 {eng_dt}"
                             )
 
+                            st.session_state.preset_desc = ""
+                            st.session_state.preset_amt = ""
+                            st.session_state.preset_cat = "Others"
+                            st.session_state.preset_type = "Debit"
                             st.session_state.entry_saved_flag = True
                             st.success("Saved to your Google Sheet! ✅")
                             time.sleep(1)
@@ -1478,72 +1640,134 @@ else:
             st.info("No data available yet.")
         else:
             df_cal = df.dropna(subset=['Date']).copy()
-            df_cal['DayKey'] = df_cal['Date'].dt.strftime('%Y-%m-%d')
+            if df_cal.empty:
+                st.info("No valid dated entries available yet.")
+            else:
+                df_cal['DayKey'] = df_cal['Date'].dt.strftime('%Y-%m-%d')
+                df_cal['MonthKey'] = df_cal['Date'].dt.strftime('%Y-%m')
+                df_cal['MonthLabel'] = df_cal['Date'].dt.strftime('%B %Y')
 
-            summary = (
-                df_cal.groupby('DayKey', as_index=False)
-                .agg({'Debit': 'sum', 'Credit': 'sum'})
-            )
+                month_pairs = (
+                    df_cal[['MonthKey', 'MonthLabel']]
+                    .drop_duplicates()
+                    .sort_values(by='MonthKey', ascending=False)
+                )
+                month_keys = month_pairs['MonthKey'].tolist()
+                month_labels = month_pairs['MonthLabel'].tolist()
 
-            events = []
-            for _, row in summary.iterrows():
-                if row['Debit'] > 0:
-                    events.append({
-                        "title": f"-₹{row['Debit']:,.0f}",
-                        "start": row['DayKey'],
-                        "backgroundColor": "#ef4444",
-                        "borderColor": "#ef4444",
-                        "textColor": "#ffffff"
-                    })
-                if row['Credit'] > 0:
-                    events.append({
-                        "title": f"+₹{row['Credit']:,.0f}",
-                        "start": row['DayKey'],
-                        "backgroundColor": "#10b981",
-                        "borderColor": "#10b981",
-                        "textColor": "#ffffff"
-                    })
+                curr_month_key = datetime.now(GST).strftime('%Y-%m')
+                if curr_month_key not in month_keys:
+                    month_keys.insert(0, curr_month_key)
+                    month_labels.insert(0, datetime.now(GST).strftime('%B %Y'))
 
-            calendar_options = {
-                "headerToolbar": {
-                    "left": "prev,next today",
-                    "center": "title",
-                    "right": "dayGridMonth"
-                },
-                "initialView": "dayGridMonth",
-                "height": "auto",
-                "dayMaxEvents": True
-            }
+                sel_m_label = st.selectbox(
+                    "🗓️ Select Month Summary",
+                    options=month_labels,
+                    index=0,
+                    key="cal_month_selector"
+                )
+                sel_m_key = month_keys[month_labels.index(sel_m_label)]
 
-            cal_data = calendar(
-                events=events,
-                options=calendar_options,
-                key="pnl_calendar_view"
-            )
+                m_cal_df = df_cal[df_cal['MonthKey'] == sel_m_key]
+                m_credit = float(m_cal_df['Credit'].sum()) if not m_cal_df.empty else 0.0
+                m_debit = float(m_cal_df['Debit'].sum()) if not m_cal_df.empty else 0.0
+                m_net = m_credit - m_debit
+                net_color = "#00FF00" if m_net >= 0 else "#FF3131"
 
-            selected_date = None
-            if cal_data:
-                if cal_data.get("callback") == "eventClick":
-                    ev = cal_data.get("eventClick", {}).get("event", {})
-                    selected_date = ev.get("start", "").split("T")[0]
-                elif cal_data.get("callback") == "dateClick":
-                    dt_obj = cal_data.get("dateClick", {}).get("date", "")
-                    selected_date = dt_obj.split("T")[0]
+                sc1, sc2, sc3 = st.columns(3)
+                sc1.markdown(
+                    f"""
+                    <div class="glass-card" style="padding:12px; margin-bottom:12px;">
+                        <div style="font-size:12px; color:#94A3B8;">CREDIT ({sel_m_label})</div>
+                        <div style="font-size:18px; font-weight:700; color:#00FF00;">₹{m_credit:,.2f}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+                sc2.markdown(
+                    f"""
+                    <div class="glass-card" style="padding:12px; margin-bottom:12px;">
+                        <div style="font-size:12px; color:#94A3B8;">DEBIT ({sel_m_label})</div>
+                        <div style="font-size:18px; font-weight:700; color:#FF3131;">₹{m_debit:,.2f}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+                sc3.markdown(
+                    f"""
+                    <div class="glass-card" style="padding:12px; margin-bottom:12px;">
+                        <div style="font-size:12px; color:#94A3B8;">NET SAVINGS</div>
+                        <div style="font-size:18px; font-weight:700; color:{net_color};">₹{m_net:,.2f}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
 
-            if selected_date:
-                st.markdown("---")
-                try:
-                    pretty_dt = pd.to_datetime(selected_date).strftime('%d %b %Y')
-                except Exception:
-                    pretty_dt = selected_date
+                summary = (
+                    df_cal.groupby('DayKey', as_index=False)
+                    .agg({'Debit': 'sum', 'Credit': 'sum'})
+                )
 
-                st.subheader(f"📋 Details for {pretty_dt}")
-                day_df = df_cal[df_cal['DayKey'] == selected_date].copy()
-                if not day_df.empty:
-                    day_df['Date'] = day_df['Date'].dt.strftime('%d %b %Y')
-                    st.dataframe(day_df[['Date', 'Item', 'Debit', 'Credit']], use_container_width=True)
-                else:
-                    st.info("No entries found for this date.")
+                events = []
+                for _, row in summary.iterrows():
+                    if row['Debit'] > 0:
+                        events.append({
+                            "title": f"-₹{row['Debit']:,.0f}",
+                            "start": row['DayKey'],
+                            "backgroundColor": "#ef4444",
+                            "borderColor": "#ef4444",
+                            "textColor": "#ffffff"
+                        })
+                    if row['Credit'] > 0:
+                        events.append({
+                            "title": f"+₹{row['Credit']:,.0f}",
+                            "start": row['DayKey'],
+                            "backgroundColor": "#10b981",
+                            "borderColor": "#10b981",
+                            "textColor": "#ffffff"
+                        })
+
+                calendar_options = {
+                    "headerToolbar": {
+                        "left": "prev,next today",
+                        "center": "title",
+                        "right": "dayGridMonth"
+                    },
+                    "initialView": "dayGridMonth",
+                    "initialDate": f"{sel_m_key}-01",
+                    "height": "auto",
+                    "dayMaxEvents": True
+                }
+
+                cal_data = calendar(
+                    events=events,
+                    options=calendar_options,
+                    key=f"pnl_calendar_view_{sel_m_key}"
+                )
+
+                selected_date = None
+                if cal_data:
+                    if cal_data.get("callback") == "eventClick":
+                        ev = cal_data.get("eventClick", {}).get("event", {})
+                        selected_date = ev.get("start", "").split("T")[0]
+                    elif cal_data.get("callback") == "dateClick":
+                        dt_obj = cal_data.get("dateClick", {}).get("date", "")
+                        selected_date = dt_obj.split("T")[0]
+
+                if selected_date:
+                    st.markdown("---")
+                    try:
+                        pretty_dt = pd.to_datetime(selected_date).strftime('%d %b %Y')
+                    except Exception:
+                        pretty_dt = selected_date
+
+                    st.subheader(f"📋 Details for {pretty_dt}")
+                    day_df = df_cal[df_cal['DayKey'] == selected_date].copy()
+                    if not day_df.empty:
+                        day_df['Date'] = day_df['Date'].dt.strftime('%d %b %Y')
+                        st.dataframe(day_df[['Date', 'Item', 'Debit', 'Credit']], use_container_width=True)
+                    else:
+                        st.info("No entries found for this date.")
 
     # --- REPORT & HISTORY ---
     elif (page == "📊 Report" or page == "🔍 History"):
@@ -1775,6 +1999,15 @@ else:
                 st.session_state.ai_chat_history.append({"role": "assistant", "content": st.session_state.ai_action_notice})
                 st.rerun()
 
+        quick_ai_prompt = None
+        q_c1, q_c2, q_c3 = st.columns(3)
+        if q_c1.button("📊 Category Summary", key="ai_q_cat"):
+            quick_ai_prompt = "Show my category-wise debit summary and highest spending category."
+        elif q_c2.button("📅 Last 7 Days", key="ai_q_7d"):
+            quick_ai_prompt = "Show total debit and credit for the last 7 days with category breakdown."
+        elif q_c3.button("🗓️ This Month", key="ai_q_month"):
+            quick_ai_prompt = "Show this month's total credit, debit, net savings, and category-wise expenses."
+
         v_col, _ = st.columns([1.4, 2.6])
         with v_col:
             v_raw = speech_to_text(
@@ -1796,6 +2029,9 @@ else:
         elif prompt and prompt.strip():
             st.session_state.last_heard_text = prompt.strip()
             final_prompt = prompt.strip()
+        elif quick_ai_prompt:
+            st.session_state.last_heard_text = quick_ai_prompt
+            final_prompt = quick_ai_prompt
 
         if final_prompt:
             clean_cmd = final_prompt.lower().strip()
@@ -1857,12 +2093,18 @@ else:
                             client = Groq(api_key=GROQ_API_KEY)
 
                             router_system = (
-                                "You are PAICHI AI router. Analyze the user's input in Malayalam, English, Arabic, or Hindi. "
-                                f"LIVE APP DATA & MATH CONTEXT: {full_ctx} "
+                                "You are PAICHI AI financial router & analyst. Analyze the user's input in Malayalam, English, Arabic, or Hindi. "
+                                f"LIVE APP DATA & TRANSACTION LEDGER: {full_ctx} "
+                                "CRITICAL RULES:\n"
+                                "- If the user is ASKING a question, requesting a summary, asking for category totals, asking for date-range totals, or asking advice/math, ALWAYS choose action='answer'. Calculate exact sums from the TRANSACTION LEDGER for the requested date range and/or category!\n"
+                                "- Choose action='settle_debt' when the user says they settled, paid back, cleared, or received back a pending debt/loan (match against Pending Debts in LIVE APP DATA and include debt_id if found).\n"
+                                "- Only choose action='single_entry' when the user is clearly logging a NEW expense or income item with an amount.\n"
+                                "- Only choose action='debt_entry' when the user is recording NEW money lent or borrowed.\n"
                                 "Reply ONLY with a valid JSON object (no markdown, no extra text) in one of these formats:\n"
-                                '1) Single expense/income: {"action":"single_entry","item":"English Item","amount":5,"category":"Food","type":"Debit"}\n'
-                                '2) Debt lent/borrowed: {"action":"debt_entry","name":"English Name","type":"Lent","amount":500}\n'
-                                '3) Question / math / balance / advice: {"action":"answer","reply":"Clear accurate answer in English using exact numbers from LIVE APP DATA"}'
+                                '1) New expense/income entry: {"action":"single_entry","item":"English Item","amount":5,"category":"Food","type":"Debit"}\n'
+                                '2) New debt entry: {"action":"debt_entry","name":"English Name","type":"Lent","amount":500}\n'
+                                '3) Settle pending debt: {"action":"settle_debt","debt_id":"","name":"Person Name","amount":500}\n'
+                                '4) Question / category summary / date-range summary / math: {"action":"answer","reply":"Clear accurate answer using exact numbers from LIVE APP DATA & TRANSACTION LEDGER"}'
                             )
 
                             recent_ctx = [
@@ -1908,6 +2150,21 @@ else:
                                 d_type = "Borrowed" if "borrow" in str(parsed_obj.get("type", "Lent")).lower() else "Lent"
                                 d_amount = float(parsed_obj.get("amount", 0) or 0)
                                 ok, msg = add_debt_via_ai(d_name, d_type, d_amount, format_english_datetime())
+                                st.session_state.ai_action_notice = msg
+                                st.session_state.ai_chat_history.append({"role": "assistant", "content": msg})
+                                st.rerun()
+
+                            elif isinstance(parsed_obj, dict) and parsed_obj.get("action") == "settle_debt":
+                                d_id = str(parsed_obj.get("debt_id", "") or "").strip()
+                                d_name = str(parsed_obj.get("name", "") or "").strip()
+                                raw_amt = parsed_obj.get("amount", None)
+                                d_amt = float(raw_amt) if raw_amt not in [None, "", "null"] else None
+                                ok, msg = settle_debt_via_ai(
+                                    debt_id=d_id,
+                                    person_name=d_name,
+                                    amount=d_amt,
+                                    df_debts=df_debts_ctx
+                                )
                                 st.session_state.ai_action_notice = msg
                                 st.session_state.ai_chat_history.append({"role": "assistant", "content": msg})
                                 st.rerun()
