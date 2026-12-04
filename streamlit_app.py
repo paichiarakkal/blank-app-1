@@ -81,7 +81,8 @@ DB_FILE = "paichi_users_v2.db"
 # --- TIMEZONE SETUP (GST - Dubai Time) ---
 GST = timezone(timedelta(hours=4))
 
-st_autorefresh(interval=60000, key="auto_refresh")
+# ക്ലൗഡ് ലോഡിംഗും റേറ്റ് ലിമിറ്റും സുരക്ഷിതമാക്കാൻ 5 മിനിറ്റ് (300000 ms) ഇടവേളയിൽ ഓട്ടോ-റിഫ്രഷ്
+st_autorefresh(interval=300000, key="auto_refresh")
 
 # ============================================
 # 🛡️ ADMIN & SAFETY HELPERS
@@ -744,6 +745,9 @@ if "last_processed_prompt" not in st.session_state: st.session_state.last_proces
 if "pending_entry" not in st.session_state: st.session_state.pending_entry = None
 if "ai_action_notice" not in st.session_state: st.session_state.ai_action_notice = None
 if "entry_saved_flag" not in st.session_state: st.session_state.entry_saved_flag = False
+if "is_submitting_entry" not in st.session_state: st.session_state.is_submitting_entry = False
+if "last_entry_fp" not in st.session_state: st.session_state.last_entry_fp = ""
+if "last_entry_ts" not in st.session_state: st.session_state.last_entry_ts = 0.0
 if "ai_chat_key_id" not in st.session_state: st.session_state.ai_chat_key_id = 0
 if "last_voice_text" not in st.session_state: st.session_state.last_voice_text = ""
 if "last_heard_text" not in st.session_state: st.session_state.last_heard_text = ""
@@ -764,6 +768,21 @@ if "reset_otp_verified" not in st.session_state: st.session_state.reset_otp_veri
 restore_session_from_url()
 
 # --- HELPER FUNCTIONS ---
+def safe_parse_amount(raw_amt) -> float:
+    if raw_amt is None:
+        return 0.0
+    if isinstance(raw_amt, (int, float)):
+        val = float(raw_amt)
+        return val if val == val else 0.0
+    cleaned = re.sub(r"[^0-9.]", "", str(raw_amt).strip())
+    if not cleaned:
+        return 0.0
+    try:
+        val = float(cleaned)
+        return val if val == val else 0.0
+    except Exception:
+        return 0.0
+
 def format_display_name(username: str) -> str:
     u = (username or "").strip()
     if "@" in u:
@@ -895,9 +914,7 @@ def scan_receipt_with_ai(image_file):
                     for row in parsed["items"]:
                         if isinstance(row, dict):
                             itm_name = translate_to_english_label(str(row.get("item", "")).strip(), "Expense")
-                            raw_amt = row.get("amount", 0)
-                            amt_clean = re.sub(r"[^\d.]", "", str(raw_amt))
-                            amt_val = float(amt_clean) if amt_clean else 0.0
+                            amt_val = safe_parse_amount(row.get("amount", 0))
                             cat_val = str(row.get("category", "")).strip()
                             if cat_val not in ["Food", "Shop", "Fish", "Travel", "Rent", "Others"]:
                                 cat_val = categorize_item_label(itm_name)
@@ -911,8 +928,7 @@ def scan_receipt_with_ai(image_file):
                                 })
                 elif isinstance(parsed, dict) and parsed.get("item") is not None:
                     itm_name = translate_to_english_label(str(parsed.get("item", "Expense")).strip(), "Expense")
-                    amt_clean = re.sub(r"[^\d.]", "", str(parsed.get("amount", 0)))
-                    amt_val = float(amt_clean) if amt_clean else 0.0
+                    amt_val = safe_parse_amount(parsed.get("amount", 0))
                     cat_val = str(parsed.get("category", "Others")).strip()
                     if cat_val not in ["Food", "Shop", "Fish", "Travel", "Rent", "Others"]:
                         cat_val = categorize_item_label(itm_name)
@@ -1075,9 +1091,9 @@ def send_whatsapp_auto(msg):
         return False
 
 def compute_updated_balance(amount_val, entry_type) -> float:
-    base_bal = float(st.session_state.get("current_balance", 0.0) or 0.0)
-    amt_num = float(amount_val or 0.0)
-    if str(entry_type).strip().lower() == "credit":
+    base_bal = safe_parse_amount(st.session_state.get("current_balance", 0.0))
+    amt_num = safe_parse_amount(amount_val)
+    if str(entry_type).strip().lower() in ["credit", "c", "income"]:
         return base_bal + amt_num
     return base_bal - amt_num
 
@@ -1107,7 +1123,7 @@ def filter_rows_for_user(df: pd.DataFrame, username: str) -> pd.DataFrame:
     s_vals = df[sender_col].fillna("").astype(str).str.strip().str.lower()
     return df[s_vals.isin([u, u_prefix, ""])].copy()
 
-@st.cache_data(ttl=5)
+@st.cache_data(ttl=45)
 def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     if not sheet_enabled:
         return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
@@ -1150,7 +1166,7 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     except Exception:
         return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
 
-@st.cache_data(ttl=5)
+@st.cache_data(ttl=45)
 def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     if not sheet_enabled:
         return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
@@ -1190,26 +1206,6 @@ def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buste
 def refresh_user_sheet_cache():
     st.cache_data.clear()
 
-def get_real_time_sheet_balance(username: str, fallback_bal: float = 0.0) -> float:
-    u = (username or "").strip().lower()
-    if not u:
-        return float(fallback_bal or 0.0)
-
-    time.sleep(0.6)
-    refresh_user_sheet_cache()
-    fresh_df = load_data(
-        DIRECT_CSV_URL,
-        current_user=u,
-        sheet_enabled=get_user_flags(u).get("sheet_enabled", True),
-        cache_buster=random.randint(1000, 999999)
-    )
-    if fresh_df is not None and not fresh_df.empty:
-        c_sum = float(pd.to_numeric(fresh_df["Credit"], errors="coerce").fillna(0).sum())
-        d_sum = float(pd.to_numeric(fresh_df["Debit"], errors="coerce").fillna(0).sum())
-        return c_sum - d_sum
-
-    return float(fallback_bal or 0.0)
-
 def create_pdf(df):
     try:
         pdf = FPDF()
@@ -1240,71 +1236,95 @@ def create_pdf(df):
         return None
 
 def save_single_sheet_row(item, amount, category="Others", entry_type="Debit", entry_date=None):
-    curr_u = st.session_state.get("user", "").strip().lower()
+    curr_u = (st.session_state.get("user", "") or "").strip().lower()
     if not get_user_flags(curr_u).get("sheet_enabled", True):
         return False, "Sheet access is currently turned off by Admin for this account.", None
+
+    amt_num = safe_parse_amount(amount)
+    if amt_num <= 0:
+        return False, "Amount must be greater than 0.", None
 
     eng_item = translate_to_english_label(item, "Expense")
     eng_cat = translate_to_english_label(category, "Others")
     eng_date = format_english_datetime(entry_date)
-    amt_num = float(amount or 0.0)
+    norm_type = "Credit" if str(entry_type).strip().lower() in ["credit", "c", "income"] else "Debit"
 
     payload = {
         "action": "add_entry",
         "item": eng_item,
         "amount": amt_num,
         "category": eng_cat,
-        "type": entry_type,
+        "type": norm_type,
         "date": eng_date,
         "sender": curr_u,
         "email": curr_u
     }
+
+    updated_bal = compute_updated_balance(amt_num, norm_type)
+
     if DIRECT_WEB_APP_URL:
         resp = requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
+        resp.raise_for_status()
         try:
             res = resp.json()
             if res.get("sheetUrl"):
                 st.session_state[f"user_sheet_url_{curr_u}"] = str(res["sheetUrl"]).strip()
+            if "balance" in res and res["balance"] is not None:
+                parsed_b = safe_parse_amount(res["balance"])
+                if parsed_b != 0 or str(res["balance"]).strip() == "0":
+                    updated_bal = parsed_b
         except Exception:
             pass
 
-    approx_bal = compute_updated_balance(amt_num, entry_type)
-    st.session_state.current_balance = approx_bal
-    return True, f"{eng_item} - ₹{amt_num:,.2f} ({entry_type})", approx_bal
+    st.session_state.current_balance = updated_bal
+    return True, f"{eng_item} - ₹{amt_num:,.2f} ({norm_type})", updated_bal
 
 def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None):
     try:
-        curr_u = st.session_state.get("user", "").strip().lower()
-        ok, _, approx_bal = save_single_sheet_row(item, amount, category, type, entry_date)
-        if not ok:
-            return False, approx_bal
+        curr_u = (st.session_state.get("user", "") or "").strip().lower()
+        amt_num = safe_parse_amount(amount)
+        if amt_num <= 0:
+            return False, "⚠️ തുക പൂജ്യം (0) ആകാൻ പാടില്ല. ശരിയായ തുക നൽകുക."
 
-        real_bal = get_real_time_sheet_balance(curr_u, fallback_bal=approx_bal or 0.0)
-        st.session_state.current_balance = real_bal
         eng_item = translate_to_english_label(item, "Expense")
         eng_date = format_english_datetime(entry_date)
-        amt_num = float(amount or 0.0)
+        fingerprint = f"{curr_u}|{eng_item}|{amt_num}|{type}|{eng_date[:16]}"
+        now_ts = time.time()
+
+        # ഡ്യൂപ്ലിക്കേറ്റ് റിക്വസ്റ്റുകൾ തടയുന്നു (5 സെക്കൻഡിനുള്ളിൽ ഒരേ എൻട്രി വീണ്ടും വന്നാൽ ഒഴിവാക്കും)
+        if (
+            st.session_state.get("last_entry_fp") == fingerprint
+            and (now_ts - float(st.session_state.get("last_entry_ts", 0) or 0)) < 5
+        ):
+            return True, f"Entry already saved: {eng_item} - ₹{amt_num:,.2f} ({type})"
+
+        ok, desc_txt, real_bal = save_single_sheet_row(eng_item, amt_num, category, type, eng_date)
+        if not ok:
+            return False, desc_txt
+
+        st.session_state["last_entry_fp"] = fingerprint
+        st.session_state["last_entry_ts"] = now_ts
+        refresh_user_sheet_cache()
 
         send_whatsapp_auto(
             f"✅ *AI Entry Added*\n👤 User: {curr_u}\n📝 Item: {eng_item}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{real_bal:,.2f}*\n📅 Date: {eng_date}"
         )
-        return True, f"Entry saved to your sheet: {eng_item} - ₹{amt_num:,.2f} ({type}) | Balance: ₹{real_bal:,.2f}"
+        return True, f"Entry saved to your sheet: {desc_txt} | Balance: ₹{real_bal:,.2f}"
     except Exception as e:
         return False, f"Failed to save to sheet: {str(e)}"
 
 def add_bulk_entries(items_list):
     try:
-        curr_u = st.session_state.get("user", "").strip().lower()
+        curr_u = (st.session_state.get("user", "") or "").strip().lower()
         if not get_user_flags(curr_u).get("sheet_enabled", True):
             return False, "Sheet access is currently turned off by Admin for this account."
         if not items_list:
             return False, "No items selected to save."
 
         saved_lines = []
-        total_amt = 0.0
         for row in items_list:
             itm = row.get("item", "Expense")
-            amt = float(row.get("amount", 0) or 0)
+            amt = safe_parse_amount(row.get("amount", 0))
             cat = row.get("category", "Others")
             ty = row.get("type", "Debit")
             dt_v = row.get("date")
@@ -1312,13 +1332,12 @@ def add_bulk_entries(items_list):
                 ok, desc_txt, _ = save_single_sheet_row(itm, amt, cat, ty, dt_v)
                 if ok:
                     saved_lines.append(f"• {desc_txt}")
-                    total_amt += amt if ty == "Debit" else -amt
 
-        real_bal = get_real_time_sheet_balance(
-            curr_u,
-            fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0)
-        )
-        st.session_state.current_balance = real_bal
+        if not saved_lines:
+            return False, "No valid positive amounts found to save."
+
+        real_bal = safe_parse_amount(st.session_state.get("current_balance", 0.0))
+        refresh_user_sheet_cache()
 
         send_whatsapp_auto(
             f"🧾 *Bill Items Added ({len(saved_lines)} items)*\n👤 User: {curr_u}\n"
@@ -1331,13 +1350,15 @@ def add_bulk_entries(items_list):
 
 def add_debt_via_ai(name, type, amount, date=None):
     try:
-        curr_u = st.session_state.get("user", "").strip().lower()
+        curr_u = (st.session_state.get("user", "") or "").strip().lower()
         if not get_user_flags(curr_u).get("sheet_enabled", True):
             return False, "Sheet access is currently turned off by Admin for this account."
+        amt_num = safe_parse_amount(amount)
+        if amt_num <= 0:
+            return False, "⚠️ തുക പൂജ്യം (0) ആകാൻ പാടില്ല."
         eng_name = translate_to_english_label(name, "Person")
         eng_type = "Lent" if "Lent" in str(type) or "കൊടുത്ത" in str(type) else "Borrowed"
         eng_date_str = " ".join(format_english_datetime(date).split(" ")[0:3])
-        amt_num = float(amount or 0.0)
         payload = {
             "action": "add_debt",
             "name": eng_name,
@@ -1350,8 +1371,8 @@ def add_debt_via_ai(name, type, amount, date=None):
         if DIRECT_WEB_APP_URL:
             requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
 
-        curr_bal = get_real_time_sheet_balance(curr_u, fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0))
-        st.session_state.current_balance = curr_bal
+        curr_bal = safe_parse_amount(st.session_state.get("current_balance", 0.0))
+        refresh_user_sheet_cache()
 
         send_whatsapp_auto(
             f"🤝 *AI Debt Added*\n👤 Person: {eng_name}\n📌 Type: {eng_type}\n💰 Amt: ₹{amt_num:,.2f}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
@@ -1362,7 +1383,7 @@ def add_debt_via_ai(name, type, amount, date=None):
 
 def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
     try:
-        curr_u = st.session_state.get("user", "").strip().lower()
+        curr_u = (st.session_state.get("user", "") or "").strip().lower()
         if not get_user_flags(curr_u).get("sheet_enabled", True):
             return False, "Sheet access is currently turned off by Admin for this account."
 
@@ -1411,8 +1432,8 @@ def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
             requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
 
         amt_str = f" (₹{matched_amt:,.2f})" if matched_amt is not None else ""
-        curr_bal = get_real_time_sheet_balance(curr_u, fallback_bal=float(st.session_state.get("current_balance", 0.0) or 0.0))
-        st.session_state.current_balance = curr_bal
+        curr_bal = safe_parse_amount(st.session_state.get("current_balance", 0.0))
+        refresh_user_sheet_cache()
 
         send_whatsapp_auto(
             f"✅ *AI Debt Settled*\n👤 Person: {matched_name}{amt_str}\n💳 *Available Balance: ₹{curr_bal:,.2f}*"
@@ -1756,20 +1777,20 @@ else:
                         extracted = scan_data.get("items", [])
                         st.session_state.scanned_receipt_items = extracted
                         if extracted:
-                            total_bill = sum(float(x.get("amount", 0) or 0) for x in extracted)
+                            total_bill = sum(safe_parse_amount(x.get("amount", 0)) for x in extracted)
                             st.success(f"Found {len(extracted)} items! Total: ₹{total_bill:,.2f}")
                         st.rerun()
 
         if st.session_state.scanned_receipt_items:
             st.markdown("#### 📋 Extracted Bill Items")
             bill_items = st.session_state.scanned_receipt_items
-            bill_total = sum(float(x.get("amount", 0) or 0) for x in bill_items)
+            bill_total = sum(safe_parse_amount(x.get("amount", 0)) for x in bill_items)
             st.info(f"**Items Count:** {len(bill_items)} | **Bill Total:** ₹{bill_total:,.2f}")
 
             for idx, b_row in enumerate(bill_items):
                 rc1, rc2, rc3, rc4 = st.columns([3, 2, 2, 1.5])
                 rc1.write(f"**{b_row.get('item', 'Expense')}**")
-                rc2.write(f"₹{float(b_row.get('amount', 0) or 0):,.2f}")
+                rc2.write(f"₹{safe_parse_amount(b_row.get('amount', 0)):,.2f}")
                 rc3.write(f"{b_row.get('category', 'Others')}")
                 if rc4.button("Use", key=f"use_bill_item_{idx}"):
                     st.session_state.preset_desc = str(b_row.get("item", "Expense"))
@@ -1785,7 +1806,6 @@ else:
                     if ok_bulk:
                         st.session_state.scanned_receipt_items = []
                         st.success(msg_bulk)
-                        time.sleep(1)
                         st.rerun()
                     else:
                         st.error(msg_bulk)
@@ -1831,28 +1851,29 @@ else:
             cat = st.selectbox("Category", cat_options, index=cat_options.index(curr_cat))
             ty = st.radio("Type", ["Debit", "Credit"], horizontal=True, index=curr_type_idx)
 
-            if st.form_submit_button("SAVE & NOTIFY"):
-                try:
-                    if not user_flags["sheet_enabled"]:
-                        st.error("❌ Sheet access is turned off by Admin for this account.")
-                    else:
-                        am = float(am_str.strip().replace(',', ''))
-                        if not st.session_state.entry_saved_flag:
+            submitted = st.form_submit_button("SAVE & NOTIFY")
+            if submitted:
+                if not user_flags["sheet_enabled"]:
+                    st.error("❌ Sheet access is turned off by Admin for this account.")
+                else:
+                    am = safe_parse_amount(am_str)
+                    if am <= 0:
+                        st.error("⚠️ തുക 0-നേക്കാൾ കൂടുതലായിരിക്കണം (Valid amount required).")
+                    elif not st.session_state.is_submitting_entry:
+                        st.session_state.is_submitting_entry = True
+                        try:
                             ok_s, msg_s = add_new_entry(it, am, cat, ty, format_english_datetime())
                             if ok_s:
                                 st.session_state.preset_desc = ""
                                 st.session_state.preset_amt = ""
                                 st.session_state.preset_cat = "Others"
                                 st.session_state.preset_type = "Debit"
-                                st.session_state.entry_saved_flag = True
                                 st.success("Saved to your Google Sheet! ✅")
-                                time.sleep(1)
-                                st.session_state.entry_saved_flag = False
                                 st.rerun()
                             else:
                                 st.error(msg_s)
-                except Exception as e:
-                    st.error(f"Error! Valid amount required. {e}")
+                        finally:
+                            st.session_state.is_submitting_entry = False
 
     # --- CALENDAR ---
     elif page == "📅 Calendar":
@@ -2078,7 +2099,6 @@ else:
                                     requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
                                     refresh_user_sheet_cache()
                                 st.success(f"Settled debt for {debt['Name']}.")
-                                time.sleep(1)
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error: {e}")
@@ -2097,15 +2117,18 @@ else:
                         st.error("❌ Sheet access is turned off by Admin for this account.")
                     elif not d_name.strip():
                         st.error("Please enter a person name.")
+                    elif safe_parse_amount(d_amount) <= 0:
+                        st.error("Please enter a valid amount greater than 0.")
                     else:
                         try:
                             eng_d_name = translate_to_english_label(d_name.strip(), "Person")
                             eng_d_date = d_date.strftime("%d %b %Y")
+                            amt_d = safe_parse_amount(d_amount)
                             payload = {
                                 "action": "add_debt",
                                 "name": eng_d_name,
                                 "type": d_type,
-                                "amount": d_amount,
+                                "amount": amt_d,
                                 "date": eng_d_date,
                                 "sender": st.session_state.user,
                                 "email": st.session_state.user
@@ -2114,11 +2137,10 @@ else:
                                 requests.post(DIRECT_WEB_APP_URL, json=payload, timeout=15)
                                 refresh_user_sheet_cache()
                             send_whatsapp_auto(
-                                f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{d_amount:,.2f}\n💳 *Available Balance: ₹{bal:,.2f}*"
+                                f"🤝 *New Debt Saved*\n👤 Person: {eng_d_name}\n📌 Type: {d_type}\n💰 Amt: ₹{amt_d:,.2f}\n💳 *Available Balance: ₹{bal:,.2f}*"
                             )
 
                             st.success("Debt saved successfully! ✅")
-                            time.sleep(1)
                             st.rerun()
                         except Exception as e:
                             st.error(f"Failed to save: {e}")
@@ -2191,10 +2213,10 @@ else:
 
         if st.session_state.pending_entry:
             p_item = st.session_state.pending_entry["item"]
-            p_amt = st.session_state.pending_entry["amount"]
+            p_amt = safe_parse_amount(st.session_state.pending_entry["amount"])
             p_date = st.session_state.pending_entry["date"]
 
-            st.info(f"**Confirm Entry:** {p_item} - ₹{p_amt} ({p_date}). Save this entry to sheet?")
+            st.info(f"**Confirm Entry:** {p_item} - ₹{p_amt:,.2f} ({p_date}). Save this entry to sheet?")
             col1, col2 = st.columns(2)
 
             if col1.button("Yes", key="save_entry_btn"):
@@ -2204,7 +2226,7 @@ else:
                 st.session_state.last_voice_text = ""
                 ok, status_msg = add_new_entry(
                     item=entry_data['item'],
-                    amount=entry_data['amount'],
+                    amount=safe_parse_amount(entry_data['amount']),
                     category=entry_data['category'],
                     type=entry_data['type'],
                     entry_date=entry_data['date']
@@ -2215,11 +2237,11 @@ else:
 
             if col2.button("No", key="cancel_entry_btn"):
                 cancelled_item = st.session_state.pending_entry["item"]
-                cancelled_amt = st.session_state.pending_entry["amount"]
+                cancelled_amt = safe_parse_amount(st.session_state.pending_entry["amount"])
                 st.session_state.pending_entry = None
                 st.session_state.last_processed_prompt = None
                 st.session_state.last_voice_text = ""
-                st.session_state.ai_action_notice = f"Not saved to sheet: {cancelled_item} - ₹{cancelled_amt} (Cancelled)."
+                st.session_state.ai_action_notice = f"Not saved to sheet: {cancelled_item} - ₹{cancelled_amt:,.2f} (Cancelled)."
                 st.session_state.ai_chat_history.append({"role": "assistant", "content": st.session_state.ai_action_notice})
                 st.rerun()
 
@@ -2267,7 +2289,7 @@ else:
                 st.session_state.last_voice_text = ""
                 ok, status_msg = add_new_entry(
                     item=entry_data['item'],
-                    amount=entry_data['amount'],
+                    amount=safe_parse_amount(entry_data['amount']),
                     category=entry_data['category'],
                     type=entry_data['type'],
                     entry_date=entry_data['date']
@@ -2279,11 +2301,11 @@ else:
 
             elif clean_cmd in ["no", "n", "nope", "cancel", "അല്ല", "വേണ്ട", "لا", "नहीं"] and st.session_state.pending_entry:
                 cancelled_item = st.session_state.pending_entry["item"]
-                cancelled_amt = st.session_state.pending_entry["amount"]
+                cancelled_amt = safe_parse_amount(st.session_state.pending_entry["amount"])
                 st.session_state.pending_entry = None
                 st.session_state.last_processed_prompt = None
                 st.session_state.last_voice_text = ""
-                st.session_state.ai_action_notice = f"Not saved to sheet: {cancelled_item} - ₹{cancelled_amt} (Cancelled)."
+                st.session_state.ai_action_notice = f"Not saved to sheet: {cancelled_item} - ₹{cancelled_amt:,.2f} (Cancelled)."
                 st.session_state.ai_chat_history.append({"role": "user", "content": final_prompt})
                 st.session_state.ai_chat_history.append({"role": "assistant", "content": st.session_state.ai_action_notice})
                 st.rerun()
@@ -2358,21 +2380,27 @@ else:
                             if isinstance(parsed_obj, dict) and parsed_obj.get("action") == "single_entry":
                                 eng_item = translate_to_english_label(str(parsed_obj.get("item", "Expense")), "Expense")
                                 eng_cat = translate_to_english_label(str(parsed_obj.get("category", "Others")), "Others")
-                                amt_val = float(parsed_obj.get("amount", 0) or 0)
+                                amt_val = safe_parse_amount(parsed_obj.get("amount", 0))
                                 entry_type = "Credit" if str(parsed_obj.get("type", "Debit")).lower() == "credit" else "Debit"
-                                st.session_state.pending_entry = {
-                                    "item": eng_item,
-                                    "amount": amt_val,
-                                    "category": eng_cat,
-                                    "type": entry_type,
-                                    "date": format_english_datetime()
-                                }
-                                st.rerun()
+                                if amt_val > 0:
+                                    st.session_state.pending_entry = {
+                                        "item": eng_item,
+                                        "amount": amt_val,
+                                        "category": eng_cat,
+                                        "type": entry_type,
+                                        "date": format_english_datetime()
+                                    }
+                                    st.rerun()
+                                else:
+                                    warn_txt = "⚠️ Amount must be greater than 0. Please specify a valid amount."
+                                    with st.chat_message("assistant"):
+                                        st.markdown(warn_txt)
+                                    st.session_state.ai_chat_history.append({"role": "assistant", "content": warn_txt})
 
                             elif isinstance(parsed_obj, dict) and parsed_obj.get("action") == "debt_entry":
                                 d_name = translate_to_english_label(str(parsed_obj.get("name", "Person")), "Person")
                                 d_type = "Borrowed" if "borrow" in str(parsed_obj.get("type", "Lent")).lower() else "Lent"
-                                d_amount = float(parsed_obj.get("amount", 0) or 0)
+                                d_amount = safe_parse_amount(parsed_obj.get("amount", 0))
                                 ok, msg = add_debt_via_ai(d_name, d_type, d_amount, format_english_datetime())
                                 st.session_state.ai_action_notice = msg
                                 st.session_state.ai_chat_history.append({"role": "assistant", "content": msg})
@@ -2382,7 +2410,7 @@ else:
                                 d_id = str(parsed_obj.get("debt_id", "") or "").strip()
                                 d_name = str(parsed_obj.get("name", "") or "").strip()
                                 raw_amt = parsed_obj.get("amount", None)
-                                d_amt = float(raw_amt) if raw_amt not in [None, "", "null"] else None
+                                d_amt = safe_parse_amount(raw_amt) if raw_amt not in [None, "", "null"] else None
                                 ok, msg = settle_debt_via_ai(
                                     debt_id=d_id,
                                     person_name=d_name,
