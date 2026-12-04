@@ -364,14 +364,44 @@ def scan_receipt_with_ai(image_file):
     try:
         image_bytes = image_file.read()
         base64_image = base64.b64encode(image_bytes).decode('utf-8')
+        
         client = Groq(api_key=GROQ_API_KEY)
-        prompt = """Extract from receipt: 1. Item/Shop name, 2. Total Amount, 3. Date, 4. Category (Food, Shop, Travel, Others). Return ONLY valid JSON: 'item', 'amount', 'date', 'category'."""
+        
+        prompt = """
+        You are a strict AI receipt scanner. Extract from this image:
+        1. Item name (or Shop name)
+        2. Total Amount (number only)
+        3. Category (Food, Shop, Travel, Others)
+        
+        Return ONLY a valid JSON object exactly like this: {"item": "Tea", "amount": 10, "category": "Food"}. 
+        Do not include any markdown formatting, backticks, or extra text.
+        """
+        
         response = client.chat.completions.create(
-            messages=[{"role": "user", "content": [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}]}],
-            model="qwen/qwen3.8-27b", # Updated Vision Model
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}}
+                    ]
+                }
+            ],
+            model="qwen/qwen3.8-27b",
             temperature=0.1
         )
-        return json.loads(response.choices[0].message.content.strip())
+        
+        result_text = response.choices[0].message.content.strip()
+        
+        # JSON പാർസിംഗ് എറർ ഒഴിവാക്കാൻ
+        import re
+        json_match = re.search(r'\{.*\}', result_text, re.DOTALL)
+        if json_match:
+            clean_json = json_match.group(0)
+            return json.loads(clean_json)
+        else:
+            return {"error": "AI did not return a valid JSON format. Please try a clearer image."}
+            
     except Exception as e:
         return {"error": str(e)}
 
