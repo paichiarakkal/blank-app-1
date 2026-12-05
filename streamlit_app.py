@@ -785,6 +785,7 @@ if "current_balance" not in st.session_state: st.session_state.current_balance =
 if "compact_mode" not in st.session_state: st.session_state.compact_mode = True
 if "active_page" not in st.session_state: st.session_state.active_page = "🏠 Dashboard"
 if "scanned_receipt_items" not in st.session_state: st.session_state.scanned_receipt_items = []
+if "ics_reminder_card" not in st.session_state: st.session_state.ics_reminder_card = None
 
 if "signup_otp" not in st.session_state: st.session_state.signup_otp = None
 if "signup_otp_email" not in st.session_state: st.session_state.signup_otp_email = ""
@@ -827,6 +828,63 @@ def format_english_datetime(dt_value=None) -> str:
         parsed = pd.to_datetime(str(dt_value).strip(), errors="coerce")
         dt_obj = parsed.to_pydatetime() if not pd.isna(parsed) else datetime.now(GST)
     return dt_obj.strftime("%d %b %Y %H:%M:%S")
+
+def build_ics_content(
+    title: str,
+    event_date,
+    message: str = "",
+    start_hhmm: str = "09:00",
+    duration_minutes: int = 60,
+    all_day: bool = False,
+    tz_offset_hours: int = 4,
+) -> str:
+    clean_title = re.sub(r"[\r\n]+", " ", (title or "Event Reminder").strip())
+    clean_msg = (message or clean_title).replace("\\", "\\\\").replace("\r\n", "\\n").replace("\n", "\\n")
+
+    if isinstance(event_date, datetime):
+        base_date = event_date.date()
+    else:
+        parsed = pd.to_datetime(str(event_date).strip(), errors="coerce")
+        base_date = parsed.date() if not pd.isna(parsed) else datetime.now(GST).date()
+
+    uid = f"{base_date.strftime('%Y%m%d')}-{abs(hash(clean_title + clean_msg)) % 10**8}@paichiexpenses.app"
+    dtstamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    if all_day:
+        dtstart_line = f"DTSTART;VALUE=DATE:{base_date.strftime('%Y%m%d')}"
+        end_date = base_date + timedelta(days=1)
+        dtend_line = f"DTEND;VALUE=DATE:{end_date.strftime('%Y%m%d')}"
+    else:
+        try:
+            hr, mn = [int(x) for x in str(start_hhmm).split(":")[:2]]
+        except Exception:
+            hr, mn = 9, 0
+        local_tz = timezone(timedelta(hours=tz_offset_hours))
+        start_dt = datetime(base_date.year, base_date.month, base_date.day, hr, mn, tzinfo=local_tz)
+        end_dt = start_dt + timedelta(minutes=max(15, int(duration_minutes or 60)))
+        start_utc = start_dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        end_utc = end_dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        dtstart_line = f"DTSTART:{start_utc}"
+        dtend_line = f"DTEND:{end_utc}"
+
+    ics_lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//PAICHI EXPENSES//Calendar Event Generator//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        f"UID:{uid}",
+        f"DTSTAMP:{dtstamp}",
+        dtstart_line,
+        dtend_line,
+        f"SUMMARY:{clean_title}",
+        f"DESCRIPTION:{clean_msg}",
+        "STATUS:CONFIRMED",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ]
+    return "\r\n".join(ics_lines) + "\r\n"
 
 def translate_to_english_label(text: str, default_label: str = "Expense") -> str:
     raw = (text or "").strip()
@@ -1923,6 +1981,74 @@ else:
     elif page == "📅 Calendar":
         st.title("P&L Calendar View 📅")
 
+        st.markdown("### 📌 Mark Event / Birthday Message on Calendar (.ics)")
+        with st.container():
+            st.markdown('<div class="glass-card" style="text-align:left; padding:16px;">', unsafe_allow_html=True)
+            ics_c1, ics_c2 = st.columns([2, 1.3])
+            with ics_c1:
+                ics_title = st.text_input(
+                    "🎉 Event / Birthday Title",
+                    placeholder="e.g. Mom's Birthday / Family Function",
+                    key="ics_event_title"
+                )
+            with ics_c2:
+                ics_date = st.date_input(
+                    "📅 Date",
+                    value=datetime.now(GST).date(),
+                    key="ics_event_date"
+                )
+
+            ics_msg = st.text_area(
+                "📝 Calendar Message / Note (കലണ്ടറിൽ മാർക്ക് ആകേണ്ട മെസ്സേജ്)",
+                placeholder="Write the message or reminder details to mark on this date...",
+                height=80,
+                key="ics_event_msg"
+            )
+
+            ics_o1, ics_o2, ics_o3 = st.columns([1.3, 1.3, 1.4])
+            with ics_o1:
+                ics_all_day = st.checkbox("🌅 All Day Event", value=True, key="ics_all_day_chk")
+            with ics_o2:
+                ics_time_str = st.text_input(
+                    "⏰ Time (HH:MM)",
+                    value="09:00",
+                    disabled=ics_all_day,
+                    key="ics_start_time"
+                )
+            with ics_o3:
+                ics_dur = st.number_input(
+                    "⏳ Duration (mins)",
+                    min_value=15,
+                    max_value=720,
+                    value=60,
+                    step=15,
+                    disabled=ics_all_day,
+                    key="ics_duration_mins"
+                )
+
+            final_ics_title = ics_title.strip() if ics_title.strip() else "Reminder Event"
+            final_ics_msg = ics_msg.strip() if ics_msg.strip() else final_ics_title
+            ics_payload = build_ics_content(
+                title=final_ics_title,
+                event_date=ics_date,
+                message=final_ics_msg,
+                start_hhmm=ics_time_str,
+                duration_minutes=ics_dur,
+                all_day=ics_all_day,
+                tz_offset_hours=4,
+            )
+            safe_fname = re.sub(r"[^A-Za-z0-9_-]+", "_", final_ics_title).strip("_") or "calendar_event"
+
+            st.download_button(
+                label="📥 Download .ics Event (Add to Google Calendar)",
+                data=ics_payload.encode("utf-8"),
+                file_name=f"{safe_fname}_{ics_date.strftime('%Y%m%d')}.ics",
+                mime="text/calendar",
+                key="download_ics_btn",
+                use_container_width=True,
+            )
+            st.markdown("</div>", unsafe_allow_html=True)
+
         if not user_flags["sheet_enabled"]:
             st.warning("🚫 Sheet access is turned off by Admin for this account.")
         elif df.empty:
@@ -2257,6 +2383,25 @@ else:
             with st.chat_message(h_msg["role"]):
                 st.markdown(h_msg["content"])
 
+        if st.session_state.ics_reminder_card:
+            card = st.session_state.ics_reminder_card
+            chat_ics_str = build_ics_content(
+                title=card["title"],
+                event_date=card["date"],
+                message=card["message"],
+                all_day=card.get("all_day", True),
+                tz_offset_hours=4,
+            )
+            st.info(f"📅 Calendar Event Ready: ({card['date']})\n\n📝 Message:")
+            st.download_button(
+                label="📥 Add Event & Message to Google Calendar (.ics)",
+                data=chat_ics_str.encode("utf-8"),
+                file_name=f"event_{card['date']}.ics",
+                mime="text/calendar",
+                key="ai_chat_ics_download",
+                use_container_width=True,
+            )
+
         if st.session_state.pending_entry:
             p_item = st.session_state.pending_entry["item"]
             p_amt = safe_parse_amount(st.session_state.pending_entry["amount"])
@@ -2389,6 +2534,7 @@ else:
                                 f"LIVE APP DATA & TRANSACTION LEDGER: {full_ctx} "
                                 "CRITICAL RULES:\n"
                                 "- If the user is ASKING a question, requesting a summary, asking for category totals, asking for date-range totals, or asking advice/math, ALWAYS choose action='answer'. Calculate exact sums from the TRANSACTION LEDGER for the requested date range and/or category!\n"
+                                "- Choose action='calendar_event' when the user wants to mark or remind a birthday, event, occasion, or calendar message on a specific date.\n"
                                 "- Choose action='settle_debt' when the user says they settled, paid back, cleared, or received back a pending debt/loan (match against Pending Debts in LIVE APP DATA and include debt_id if found).\n"
                                 "- Only choose action='single_entry' when the user is clearly logging a NEW expense or income item with an amount.\n"
                                 "- Only choose action='debt_entry' when the user is recording NEW money lent or borrowed.\n"
@@ -2396,7 +2542,8 @@ else:
                                 '1) New expense/income entry: {"action":"single_entry","item":"English Item","amount":5,"category":"Food","type":"Debit"}\n'
                                 '2) New debt entry: {"action":"debt_entry","name":"English Name","type":"Lent","amount":500}\n'
                                 '3) Settle pending debt: {"action":"settle_debt","debt_id":"","name":"Person Name","amount":500}\n'
-                                '4) Question / category summary / date-range summary / math: {"action":"answer","reply":"Clear accurate answer using exact numbers from LIVE APP DATA & TRANSACTION LEDGER"}'
+                                '4) Calendar reminder / birthday / event message: {"action":"calendar_event","title":"Event Title","date":"YYYY-MM-DD","message":"Message to show on calendar","all_day":true}\n'
+                                '5) Question / category summary / date-range summary / math: {"action":"answer","reply":"Clear accurate answer using exact numbers from LIVE APP DATA & TRANSACTION LEDGER"}'
                             )
 
                             recent_ctx = [
@@ -2465,6 +2612,23 @@ else:
                                 )
                                 st.session_state.ai_action_notice = msg
                                 st.session_state.ai_chat_history.append({"role": "assistant", "content": msg})
+                                st.rerun()
+
+                            elif isinstance(parsed_obj, dict) and parsed_obj.get("action") == "calendar_event":
+                                ev_title = str(parsed_obj.get("title", "Event Reminder")).strip()
+                                ev_date = str(parsed_obj.get("date", datetime.now(GST).strftime("%Y-%m-%d"))).strip()
+                                ev_msg = str(parsed_obj.get("message", ev_title)).strip()
+                                ev_all_day = bool(parsed_obj.get("all_day", True))
+                                st.session_state.ics_reminder_card = {
+                                    "title": ev_title,
+                                    "date": ev_date,
+                                    "message": ev_msg,
+                                    "all_day": ev_all_day,
+                                }
+                                confirm_txt = f"📅 Calendar event prepared: **{ev_title}** on **{ev_date}** — *\"{ev_msg}\"*. Use the download button below to mark it on your Google Calendar."
+                                with st.chat_message("assistant"):
+                                    st.markdown(confirm_txt)
+                                st.session_state.ai_chat_history.append({"role": "assistant", "content": confirm_txt})
                                 st.rerun()
 
                             else:
