@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import pandas as pd
 import requests
@@ -85,6 +86,7 @@ GST = timezone(timedelta(hours=4))
 # ക്ലൗഡ് ലോഡിംഗും റേറ്റ് ലിമിറ്റും സുരക്ഷിതമാക്കാൻ 5 മിനിറ്റ് (300000 ms) ഇടവേളയിൽ ഓട്ടോ-റിഫ്രഷ്
 st_autorefresh(interval=300000, key="auto_refresh")
 
+
 # ============================================
 # 🛡️ ADMIN & SAFETY HELPERS
 # ============================================
@@ -102,7 +104,13 @@ def get_runtime_controls():
         "shop_orders": []
     }
 
+
 RUNTIME_CTRL = get_runtime_controls()
+
+
+def now_gst_str() -> str:
+    return datetime.now(GST).strftime("%Y-%m-%d %H:%M:%S")
+
 
 def is_admin_user(username: str) -> bool:
     u = (username or "").strip().lower()
@@ -110,10 +118,12 @@ def is_admin_user(username: str) -> bool:
         return False
     return u in ADMIN_USERS or u.split("@", 1)[0] in ADMIN_USERS
 
+
 def ensure_user_flags(username: str):
     u = (username or "").strip().lower()
     if u and u not in RUNTIME_CTRL["user_flags"]:
         RUNTIME_CTRL["user_flags"][u] = {"ai_enabled": True, "sheet_enabled": True}
+
 
 def get_user_flags(username: str):
     u = (username or "").strip().lower()
@@ -121,6 +131,7 @@ def get_user_flags(username: str):
         return {"ai_enabled": True, "sheet_enabled": True}
     ensure_user_flags(u)
     return RUNTIME_CTRL["user_flags"][u]
+
 
 def check_prompt_safety(text: str):
     t = str(text or "").lower()
@@ -142,6 +153,7 @@ def check_prompt_safety(text: str):
             return False, "⚠️ സുരക്ഷാ കാരണങ്ങളാൽ ഈ അഭ്യർത്ഥന തടഞ്ഞിരിക്കുന്നു (Safety Guard)."
     return True, ""
 
+
 # ============================================
 # 🗄️ DATABASE + ST.SECRETS USER STORE
 # ============================================
@@ -155,13 +167,64 @@ def init_db():
             account_locked INTEGER DEFAULT 1
         )
     """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS login_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            status TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            details TEXT DEFAULT ''
+        )
+    """)
     conn.commit()
     conn.close()
 
+
+def hash_password(pwd: str, salt: str | None = None) -> str:
+    if not salt:
+        salt = hashlib.sha256(os.urandom(16)).hexdigest()[:16]
+    payload = f"{salt}:{pwd}:{SECRET_KEY}".encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    return f"{salt}${digest}"
+
+
+def verify_password(pwd: str, stored_hash: str) -> bool:
+    if not stored_hash:
+        return False
+    if "$" in stored_hash:
+        salt, expected_digest = stored_hash.split("$", 1)
+        payload = f"{salt}:{pwd}:{SECRET_KEY}".encode("utf-8")
+        actual_digest = hashlib.sha256(payload).hexdigest()
+        return hmac.compare_digest(actual_digest, expected_digest)
+    # Legacy unsalted SHA-256 fallback
+    legacy_digest = hashlib.sha256(pwd.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(legacy_digest, stored_hash)
+
+
+def record_login_event(username: str, status: str, details: str = "") -> None:
+    u = (username or "unknown").strip().lower()
+    if not isinstance(RUNTIME_CTRL["active_users"].get(u), list):
+        RUNTIME_CTRL["active_users"][u] = []
+    RUNTIME_CTRL["active_users"][u].append({
+        "status": status,
+        "timestamp": now_gst_str(),
+        "details": details,
+    })
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute(
+            "INSERT INTO login_logs (username, status, timestamp, details) VALUES (?, ?, ?, ?)",
+            (u, status, now_gst_str(), details),
+        )
+        conn.commit()
+        conn.close()
+    except sqlite3.Error as exc:
+        st.warning(f"ലോഗിൻ വിവരങ്ങൾ രേഖപ്പെടുത്താൻ കഴിഞ്ഞില്ല: {exc}")
+
+
 init_db()
 
-def hash_password(pwd: str) -> str:
-    return hashlib.sha256(pwd.encode("utf-8")).hexdigest()
 
 def load_secrets_users() -> dict:
     raw_users = st.secrets.get("USERS_DATA", {})
@@ -175,6 +238,7 @@ def load_secrets_users() -> dict:
         return dict(raw_users)
     return {}
 
+
 def is_account_already_registered(username: str) -> bool:
     u = (username or "").strip().lower()
     if not u:
@@ -187,6 +251,7 @@ def is_account_already_registered(username: str) -> bool:
     exists = c.fetchone() is not None
     conn.close()
     return exists
+
 
 def db_get_user(username: str):
     u = (username or "").strip().lower()
@@ -232,6 +297,7 @@ def db_get_user(username: str):
         }
     return None
 
+
 def db_create_user(username: str, password: str):
     u = username.strip().lower()
     if is_account_already_registered(u):
@@ -253,6 +319,7 @@ def db_create_user(username: str, password: str):
         }
     }
 
+
 def db_update_password(username: str, new_password: str):
     u = username.strip().lower()
     pwd_hash = hash_password(new_password)
@@ -262,6 +329,7 @@ def db_update_password(username: str, new_password: str):
     conn.commit()
     conn.close()
     return pwd_hash
+
 
 # ============================================
 # 📊 PER-USER GOOGLE SHEET HELPERS
@@ -286,6 +354,7 @@ def init_user_sheet_on_signup(user_email: str) -> str:
         pass
     return ""
 
+
 def get_user_sheet_url(user_email: str) -> str:
     email = (user_email or "").strip().lower()
     if not email:
@@ -309,6 +378,7 @@ def get_user_sheet_url(user_email: str) -> str:
     except Exception:
         pass
     return ""
+
 
 # ============================================
 # 📧 FREE EMAIL OTP HELPER (BREVO -> RESEND -> SMTP)
@@ -427,6 +497,7 @@ def send_otp_email(to_email: str, otp_code: str, purpose: str = "OTP Verificatio
         except Exception as tls_err:
             raise RuntimeError(f"SSL (465) Error: {ssl_err} | TLS (587) Error: {tls_err}")
 
+
 # ============================================
 # 🔐 SIGNED TOKEN SESSION (Query Params)
 # ============================================
@@ -435,6 +506,7 @@ def create_session_token(username: str) -> str:
     sig = hmac.new(SECRET_KEY.encode("utf-8"), u.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     raw = f"{u}:{sig}".encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("utf-8")
+
 
 def verify_session_token(token: str):
     try:
@@ -447,6 +519,7 @@ def verify_session_token(token: str):
         pass
     return None
 
+
 def restore_session_from_url():
     if not st.session_state.get("auth", False):
         token = st.query_params.get("session", "")
@@ -456,19 +529,25 @@ def restore_session_from_url():
                 st.session_state.auth = True
                 st.session_state.user = valid_user
 
+
 def set_persistent_login(username: str):
     u = username.strip().lower()
     st.session_state.auth = True
     st.session_state.user = u
     ensure_user_flags(u)
-    RUNTIME_CTRL["active_users"][u] = datetime.now(GST).strftime("%d %b %Y %H:%M:%S")
+    record_login_event(u, "LOGIN_SUCCESS", "Session started")
     st.query_params["session"] = create_session_token(u)
 
+
 def clear_persistent_login():
+    curr_u = st.session_state.get("user", "")
+    if curr_u:
+        record_login_event(curr_u, "LOGOUT", "Session ended")
     st.session_state.auth = False
     st.session_state.user = ""
     if "session" in st.query_params:
         del st.query_params["session"]
+
 
 # ============================================
 # 🎨 FINTECH GLOW UI + TOP HEADER OVERLAP FIX + ACTIVE QUICK NAV HIGHLIGHT
@@ -804,6 +883,7 @@ if "reset_otp_verified" not in st.session_state: st.session_state.reset_otp_veri
 
 restore_session_from_url()
 
+
 # --- HELPER FUNCTIONS ---
 def safe_parse_amount(raw_amt) -> float:
     if raw_amt is None:
@@ -820,11 +900,13 @@ def safe_parse_amount(raw_amt) -> float:
     except Exception:
         return 0.0
 
+
 def format_display_name(username: str) -> str:
     u = (username or "").strip()
     if "@" in u:
         return u.split("@", 1)[0]
     return u
+
 
 def format_english_datetime(dt_value=None) -> str:
     if dt_value is None:
@@ -835,6 +917,7 @@ def format_english_datetime(dt_value=None) -> str:
         parsed = pd.to_datetime(str(dt_value).strip(), errors="coerce")
         dt_obj = parsed.to_pydatetime() if not pd.isna(parsed) else datetime.now(GST)
     return dt_obj.strftime("%d %b %Y %H:%M:%S")
+
 
 def build_ics_content(
     title: str,
@@ -893,6 +976,7 @@ def build_ics_content(
     ]
     return "\r\n".join(ics_lines) + "\r\n"
 
+
 def translate_to_english_label(text: str, default_label: str = "Expense") -> str:
     raw = (text or "").strip()
     if not raw:
@@ -944,6 +1028,7 @@ def translate_to_english_label(text: str, default_label: str = "Expense") -> str
     cleaned = re.sub(r"[^\x00-\x7F]+", "", raw).strip()
     return cleaned if cleaned else default_label
 
+
 def categorize_item_label(item_str: str) -> str:
     low = str(item_str or "").lower()
     if any(w in low for w in ["food", "tea", "coffee", "biryani", "meal", "lunch", "dinner", "breakfast", "egg", "milk", "banana", "tomato", "veg", "vege", "bakery", "sugar", "rice", "ഭക്ഷണം", "ചായ", "കോഫി", "ഹോട്ടൽ", "ബിരിയാണി", "തക്കാളി", "പഞ്ചസാര", "പാൽ", "അരി"]):
@@ -958,11 +1043,11 @@ def categorize_item_label(item_str: str) -> str:
         return "Rent"
     return "Others"
 
+
 # ============================================
 # 🛒 SHOP INVENTORY + ORDER + BILL HELPERS
 # ============================================
 def parse_shop_order_with_ai(customer_msg: str, inventory: list[dict]) -> list[dict]:
-    """കസ്റ്റമർ മെസ്സേജിൽ നിന്ന് ആവശ്യമുള്ള ഐറ്റങ്ങളും എണ്ണവും (qty) കണ്ടെത്തുന്നു."""
     msg = (customer_msg or "").strip()
     if not msg:
         return []
@@ -994,7 +1079,6 @@ def parse_shop_order_with_ai(customer_msg: str, inventory: list[dict]) -> list[d
         except Exception:
             pass
 
-    # Fallback rule-based parser
     nums = re.findall(r"\d+", msg)
     default_qty = int(nums[0]) if nums else 1
     found = []
@@ -1009,6 +1093,7 @@ def parse_shop_order_with_ai(customer_msg: str, inventory: list[dict]) -> list[d
         if cleaned:
             found.append({"name": cleaned, "qty": default_qty})
     return found
+
 
 def format_customer_bill(bill_no: str, customer_phone: str, billed_items: list[dict], total_amount: float) -> str:
     now_str = datetime.now(GST).strftime("%d-%m-%Y %I:%M %p")
@@ -1031,11 +1116,8 @@ def format_customer_bill(bill_no: str, customer_phone: str, billed_items: list[d
     ])
     return "\n".join(lines)
 
+
 def process_customer_shop_order(customer_phone: str, order_text: str, auto_send_wa: bool = True) -> dict:
-    """
-    സ്റ്റോക്ക് പരിശോധിക്കുന്നു -> ഉണ്ടെങ്കിൽ ഓക്കെ റിപ്ലേയും ബില്ലും തയ്യാറാക്കുന്നു ->
-    സ്റ്റോക്ക് കുറയ്ക്കുന്നു -> Google Sheet-ലേക്കും ആപ്പിലേക്കും രേഖപ്പെടുത്തുന്നു.
-    """
     curr_u = (st.session_state.get("user", "") or "").strip().lower()
     if not get_user_flags(curr_u).get("sheet_enabled", True):
         return {"ok": False, "message": "❌ Sheet access is turned off by Admin for this account.", "bill": ""}
@@ -1113,7 +1195,6 @@ def process_customer_shop_order(customer_phone: str, order_text: str, auto_send_
     RUNTIME_CTRL["shop_orders"].insert(0, order_record)
     st.session_state.last_shop_bill_text = bill_text
 
-    # Google Sheet Web App-ലേക്കും വിവരം അയക്കുന്നു (അവൈലബിൾ ആണെങ്കിൽ)
     if DIRECT_WEB_APP_URL:
         try:
             requests.post(
@@ -1139,6 +1220,7 @@ def process_customer_shop_order(customer_phone: str, order_text: str, auto_send_
         send_whatsapp_auto(bill_text)
 
     return {"ok": True, "message": "✅ ഓക്കെ! ഓർഡർ കൺഫേം ആയി, സ്റ്റോക്ക് കുറച്ചു, ബിൽ തയ്യാറാക്കി.", "bill": bill_text, "order": order_record}
+
 
 def scan_receipt_with_ai(image_file):
     if not GROQ_API_KEY:
@@ -1258,6 +1340,7 @@ def scan_receipt_with_ai(image_file):
     except Exception as e:
         return {"error": str(e)}
 
+
 def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> str:
     now_gst = datetime.now(GST)
     eng_now = now_gst.strftime("%d %b %Y %H:%M:%S")
@@ -1366,6 +1449,7 @@ def build_full_financial_context(df_exp: pd.DataFrame, df_d: pd.DataFrame) -> st
         f"\nTRANSACTION LEDGER FOR DATE-RANGE & CATEGORY QUERIES (YYYY-MM-DD | Category | Item | Type/Amount):\n{tx_ledger_str}"
     )
 
+
 def send_whatsapp_auto(msg):
     account_sid = (st.secrets.get("TWILIO_ACCOUNT_SID", "") or "").strip()
     auth_token = (st.secrets.get("TWILIO_AUTH_TOKEN", "") or "").strip()
@@ -1393,12 +1477,14 @@ def send_whatsapp_auto(msg):
         st.warning(f"⚠️ WhatsApp അയക്കാൻ കഴിഞ്ഞില്ല: {e}")
         return False
 
+
 def compute_updated_balance(amount_val, entry_type) -> float:
     base_bal = safe_parse_amount(st.session_state.get("current_balance", 0.0))
     amt_num = safe_parse_amount(amount_val)
     if str(entry_type).strip().lower() in ["credit", "c", "income"]:
         return base_bal + amt_num
     return base_bal - amt_num
+
 
 def parse_mixed_dates(date_series):
     parsed = []
@@ -1408,6 +1494,7 @@ def parse_mixed_dates(date_series):
             dt = pd.to_datetime(str(val).strip(), dayfirst=True, errors='coerce')
         parsed.append(dt)
     return pd.Series(parsed)
+
 
 def filter_rows_for_user(df: pd.DataFrame, username: str) -> pd.DataFrame:
     if df is None or df.empty:
@@ -1425,6 +1512,7 @@ def filter_rows_for_user(df: pd.DataFrame, username: str) -> pd.DataFrame:
     u_prefix = u.split("@", 1)[0]
     s_vals = df[sender_col].fillna("").astype(str).str.strip().str.lower()
     return df[s_vals.isin([u, u_prefix, ""])].copy()
+
 
 @st.cache_data(ttl=45)
 def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
@@ -1469,6 +1557,7 @@ def load_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     except Exception:
         return pd.DataFrame(columns=['Date', 'Item', 'Debit', 'Credit'])
 
+
 @st.cache_data(ttl=45)
 def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buster=0):
     if not sheet_enabled:
@@ -1506,8 +1595,10 @@ def load_debts_data(csv_url="", current_user="", sheet_enabled=True, cache_buste
     except Exception:
         return pd.DataFrame(columns=['ID', 'Name', 'Type', 'Amount', 'Date', 'Status', 'Sender'])
 
+
 def refresh_user_sheet_cache():
     st.cache_data.clear()
+
 
 def create_pdf(df):
     try:
@@ -1518,11 +1609,13 @@ def create_pdf(df):
         pdf.ln(10)
         pdf.set_font("Arial", 'B', 10)
         widths = {"Date": 30, "Item": 85, "Debit": 35, "Credit": 35}
-        for col in widths: pdf.cell(widths[col], 10, txt=col, border=1, align='C')
+        for col in widths:
+            pdf.cell(widths[col], 10, txt=col, border=1, align='C')
         pdf.ln()
         pdf.set_font("Arial", size=9)
         for _, row in df.iterrows():
-            if pdf.get_y() > 260: pdf.add_page()
+            if pdf.get_y() > 260:
+                pdf.add_page()
             y_start = pdf.get_y()
             pdf.cell(30, 10, txt=str(row['Date']), border=0)
             x_after_date = pdf.get_x()
@@ -1532,11 +1625,13 @@ def create_pdf(df):
             pdf.cell(35, h, txt=str(row['Debit']), border=0, align='R')
             pdf.cell(35, h, txt=str(row['Credit']), border=0, align='R')
             pdf.set_xy(10, y_start)
-            for w in widths.values(): pdf.cell(w, h, txt="", border=1)
+            for w in widths.values():
+                pdf.cell(w, h, txt="", border=1)
             pdf.set_y(y_start + h)
         return bytes(pdf.output())
     except Exception:
         return None
+
 
 def save_single_sheet_row(item, amount, category="Others", entry_type="Debit", entry_date=None):
     curr_u = (st.session_state.get("user", "") or "").strip().lower()
@@ -1582,6 +1677,7 @@ def save_single_sheet_row(item, amount, category="Others", entry_type="Debit", e
     st.session_state.current_balance = updated_bal
     return True, f"{eng_item} - ₹{amt_num:,.2f} ({norm_type})", updated_bal
 
+
 def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None):
     try:
         curr_u = (st.session_state.get("user", "") or "").strip().lower()
@@ -1614,6 +1710,7 @@ def add_new_entry(item, amount, category="Others", type="Debit", entry_date=None
         return True, f"Entry saved to your sheet: {desc_txt} | Balance: ₹{real_bal:,.2f}"
     except Exception as e:
         return False, f"Failed to save to sheet: {str(e)}"
+
 
 def add_bulk_entries(items_list):
     try:
@@ -1650,6 +1747,7 @@ def add_bulk_entries(items_list):
     except Exception as e:
         return False, f"Failed to save bill items: {str(e)}"
 
+
 def add_debt_via_ai(name, type, amount, date=None):
     try:
         curr_u = (st.session_state.get("user", "") or "").strip().lower()
@@ -1682,6 +1780,7 @@ def add_debt_via_ai(name, type, amount, date=None):
         return True, f"Debt saved to sheet: {eng_type} - {eng_name} - ₹{amt_num:,.2f}"
     except Exception as e:
         return False, f"Failed to save debt: {str(e)}"
+
 
 def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
     try:
@@ -1744,6 +1843,7 @@ def settle_debt_via_ai(debt_id="", person_name="", amount=None, df_debts=None):
     except Exception as e:
         return False, f"Failed to settle debt: {str(e)}"
 
+
 # --- 🔒 LOGIN, PERMANENT SINGLE-REGISTRATION SIGN UP & FORGOT PASSWORD (OTP) ---
 if not st.session_state.auth:
     _, mid, _ = st.columns([1, 2, 1])
@@ -1764,12 +1864,14 @@ if not st.session_state.auth:
                 elif not l_pass:
                     st.error("❌ Please enter your password.")
                 elif not user_rec:
+                    record_login_event(l_user, "LOGIN_FAILED", "Account not found")
                     st.error("❌ Account not found. Please sign up first.")
-                elif user_rec["password_hash"] == hash_password(l_pass):
+                elif verify_password(l_pass, user_rec["password_hash"]):
                     refresh_user_sheet_cache()
                     set_persistent_login(l_user)
                     st.rerun()
                 else:
+                    record_login_event(l_user, "LOGIN_FAILED", "Incorrect password")
                     st.error("❌ Incorrect password.")
 
             with st.expander("🔄 Forgot Password (Email OTP)"):
@@ -1880,7 +1982,14 @@ if not st.session_state.auth:
 
 else:
     ensure_user_flags(st.session_state.user)
-    RUNTIME_CTRL["active_users"][st.session_state.user] = datetime.now(GST).strftime("%d %b %Y %H:%M:%S")
+    if not isinstance(RUNTIME_CTRL["active_users"].get(st.session_state.user), list):
+        RUNTIME_CTRL["active_users"][st.session_state.user] = []
+    if not RUNTIME_CTRL["active_users"][st.session_state.user]:
+        RUNTIME_CTRL["active_users"][st.session_state.user].append({
+            "status": "ACTIVE",
+            "timestamp": now_gst_str(),
+            "details": "Session active"
+        })
     user_flags = get_user_flags(st.session_state.user)
 
     st.markdown(f"""
@@ -1907,8 +2016,9 @@ else:
         with st.sidebar.expander("👑 Admin: Users, AI & Sheet Control", expanded=False):
             st.caption("Active Users:")
             if RUNTIME_CTRL["active_users"]:
-                for u_name, seen_dt in RUNTIME_CTRL["active_users"].items():
-                    st.write(f"• **{u_name}** — `{seen_dt}`")
+                for u_name, ev_list in RUNTIME_CTRL["active_users"].items():
+                    last_ev = ev_list[-1] if isinstance(ev_list, list) and ev_list else {"timestamp": str(ev_list)}
+                    st.write(f"• **{u_name}** — `{last_ev.get('timestamp', '')}`")
             else:
                 st.write("No active users recorded yet.")
 
@@ -2665,7 +2775,7 @@ else:
                 all_day=card.get("all_day", True),
                 tz_offset_hours=4,
             )
-            st.info(f"📅 Calendar Event Ready: ({card['date']})\n\n📝 Message:")
+            st.info(f"📅 Calendar Event Ready: {card['title']} ({card['date']})\n\n📝 Message: {card['message']}")
             st.download_button(
                 label="📥 Add Event & Message to Google Calendar (.ics)",
                 data=chat_ics_str.encode("utf-8"),
