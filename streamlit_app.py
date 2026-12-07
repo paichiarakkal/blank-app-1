@@ -101,11 +101,40 @@ def get_runtime_controls():
             {"id": "ITEM-3", "name": "Rice", "ml_name": "അരി", "price": 55.0, "stock": 40, "unit": "1kg"},
             {"id": "ITEM-4", "name": "Milk", "ml_name": "പാൽ", "price": 30.0, "stock": 20, "unit": "500ml"},
         ],
-        "shop_orders": []
+        "shop_orders": [],
+        "company_brain": {
+            "brand_voice": "Friendly, trustworthy, clear Malayalam + simple English terms.",
+            "business_rules": (
+                "1. കസ്റ്റമർ ഓർഡറുകൾക്ക് സ്റ്റോക്ക് ഉറപ്പാക്കിയ ശേഷം മാത്രം 'ഓക്കെ' റിപ്ലൈയും ബില്ലും നൽകുക.\n"
+                "2. വലിയ ചെലവുകളോ കടം കൊടുക്കലോ രേഖപ്പെടുത്തുമ്പോൾ കൃത്യമായ വിവരവും തീയതിയും സൂക്ഷിക്കുക.\n"
+                "3. മാർക്കറ്റിംഗ് മെസ്സേജുകളിൽ തെറ്റായ വാഗ്ദാനങ്ങളോ വ്യാജ ഓഫറുകളോ ഉൾപ്പെടുത്തരുത്."
+            ),
+            "sops": (
+                "• Order SOP: Item + Qty പരിശോധിക്കുക -> Stock കുറയ്ക്കുക -> Bill നമ്പർ ഉണ്ടാക്കി WhatsApp അയക്കുക.\n"
+                "• Expense SOP: വോയ്സ്/ബിൽ വഴി എൻട്രി ചേർക്കുക -> Category കൃത്യമാണോ എന്ന് ഉറപ്പാക്കുക.\n"
+                "• Marketing SOP: സ്റ്റോക്കിലുള്ള സാധനങ്ങളുടെ അടിസ്ഥാനത്തിൽ ആകർഷകമായ WhatsApp/Instagram കോപ്പി തയ്യാറാക്കുക."
+            ),
+            "offers_and_policies": (
+                "• Fresh stock available daily.\n"
+                "• Customer support & order confirmation via WhatsApp.\n"
+                "• Transparent billing & clear terms."
+            ),
+        },
     }
 
 
 RUNTIME_CTRL = get_runtime_controls()
+
+
+def get_company_brain_text() -> str:
+    brain = RUNTIME_CTRL.get("company_brain", {})
+    return (
+        f"Shop Name: {SHOP_NAME}\n"
+        f"Brand Voice: {brain.get('brand_voice', '')}\n"
+        f"Business Rules:\n{brain.get('business_rules', '')}\n"
+        f"SOPs:\n{brain.get('sops', '')}\n"
+        f"Offers & Policies:\n{brain.get('offers_and_policies', '')}"
+    )
 
 
 def now_gst_str() -> str:
@@ -196,7 +225,6 @@ def verify_password(pwd: str, stored_hash: str) -> bool:
         payload = f"{salt}:{pwd}:{SECRET_KEY}".encode("utf-8")
         actual_digest = hashlib.sha256(payload).hexdigest()
         return hmac.compare_digest(actual_digest, expected_digest)
-    # Legacy unsalted SHA-256 fallback
     legacy_digest = hashlib.sha256(pwd.encode("utf-8")).hexdigest()
     return hmac.compare_digest(legacy_digest, stored_hash)
 
@@ -629,7 +657,6 @@ st.markdown(f"""
         transform: scale(0.98);
     }}
 
-    /* Active Quick Nav Button Highlight */
     div[data-testid="stVerticalBlock"]:has(.active-qnav-marker) .stButton > button {{
         background: linear-gradient(135deg, #FFF3B0 0%, #FFD700 50%, #FF8800 100%) !important;
         color: #050811 !important;
@@ -872,6 +899,7 @@ if "active_page" not in st.session_state: st.session_state.active_page = "🏠 D
 if "scanned_receipt_items" not in st.session_state: st.session_state.scanned_receipt_items = []
 if "ics_reminder_card" not in st.session_state: st.session_state.ics_reminder_card = None
 if "last_shop_bill_text" not in st.session_state: st.session_state.last_shop_bill_text = ""
+if "generated_marketing_copy" not in st.session_state: st.session_state.generated_marketing_copy = ""
 
 if "signup_otp" not in st.session_state: st.session_state.signup_otp = None
 if "signup_otp_email" not in st.session_state: st.session_state.signup_otp_email = ""
@@ -1042,6 +1070,51 @@ def categorize_item_label(item_str: str) -> str:
     elif any(w in low for w in ["rent", "room", "വാടക", "റൂം"]):
         return "Rent"
     return "Others"
+
+
+# ============================================
+# 📢 MARKETING CONTENT AGENT HELPER
+# ============================================
+def generate_marketing_content(channel: str, topic_or_offer: str, target_audience: str, extra_notes: str = "") -> str:
+    inv_summary = ", ".join([
+        f"{x.get('ml_name') or x.get('name')} ({x.get('name')}) - ₹{x.get('price')} ({x.get('stock')} {x.get('unit')} in stock)"
+        for x in RUNTIME_CTRL.get("shop_inventory", [])
+    ])
+    brain_ctx = get_company_brain_text()
+
+    if not GROQ_API_KEY:
+        return (
+            f"📢 *{SHOP_NAME} — {channel}*\n"
+            f"✨ {topic_or_offer or 'Fresh Stock & Daily Essentials Available!'}\n"
+            f"📦 സ്റ്റോക്കിലുള്ള പ്രധാന സാധനങ്ങൾ: {inv_summary}\n"
+            f"📲 ഓർഡർ ചെയ്യാൻ മെസ്സേജ് അയക്കുക!"
+        )
+
+    client = Groq(api_key=GROQ_API_KEY)
+    prompt = f"""
+    You are the Marketing Content Agent for {SHOP_NAME}.
+    Follow the Company Brain rules & brand voice strictly:
+    {brain_ctx}
+
+    Current Shop Inventory:
+    {inv_summary}
+
+    Marketing Request:
+    - Channel: {channel}
+    - Offer / Topic / Product: {topic_or_offer or 'Featured daily essentials & fresh stock'}
+    - Target Audience: {target_audience or 'Local customers & regular buyers'}
+    - Additional Notes: {extra_notes or 'None'}
+
+    Write a ready-to-use marketing post in clear Malayalam + simple English product names/CTA.
+    Keep it engaging, practical, and aligned with Company Brain rules.
+    """
+    resp = client.chat.completions.create(
+        model=TEXT_GROQ_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=600,
+        temperature=0.45
+    )
+    return (resp.choices[0].message.content or "").strip()
 
 
 # ============================================
@@ -2054,10 +2127,22 @@ else:
         st.session_state.custom_alert_text = st.text_area("Alert Message", value=st.session_state.custom_alert_text)
         st.session_state.low_limit = st.number_input("Low Balance Limit (₹)", value=st.session_state.low_limit)
 
-    menu = ["🏠 Dashboard", "💰 Add Entry", "🛒 Shop Orders", "📅 Calendar", "📊 Report", "🔍 History", "🤝 Debt Tracker", "🤖 AI Chat", "🧠 My AI Buddy"]
+    menu = [
+        "🏠 Dashboard",
+        "💰 Add Entry",
+        "🛒 Shop Orders",
+        "📢 Marketing AI",
+        "🧠 Company Brain",
+        "📅 Calendar",
+        "📊 Report",
+        "🔍 History",
+        "🤝 Debt Tracker",
+        "🤖 AI Chat",
+        "🧠 My AI Buddy"
+    ]
 
     if st.session_state.compact_mode:
-        quick_pages = ["🏠 Dashboard", "💰 Add Entry", "🛒 Shop Orders", "📅 Calendar", "🤖 AI Chat"]
+        quick_pages = ["🏠 Dashboard", "💰 Add Entry", "🛒 Shop Orders", "📢 Marketing AI", "🧠 Company Brain"]
         q_cols = st.columns(len(quick_pages))
         for idx, q_item in enumerate(quick_pages):
             short_lbl = q_item.split(" ")[0]
@@ -2130,6 +2215,84 @@ else:
                                 <span style="font-size:19px; font-weight:700; color:#FFF;">₹{c_amt:,.2f}</span>
                             </div>
                         """, unsafe_allow_html=True)
+
+    # --- COMPANY BRAIN (BUSINESS RULES & SOPs) ---
+    elif page == "🧠 Company Brain":
+        st.title("🧠 Company Brain (Business Rules & SOPs)")
+        st.caption("നിങ്ങളുടെ ബിസിനസ് നിയമങ്ങൾ, SOP-കൾ, ഓഫറുകൾ എന്നിവ ഇവിടെ സൂക്ഷിക്കാം — AI Chat-ഉം Marketing Agent-ഉം ഇവ ഉപയോഗിക്കും.")
+
+        brain = RUNTIME_CTRL["company_brain"]
+        with st.form("company_brain_form"):
+            b_voice = st.text_input("🗣️ Brand Voice & Tone", value=brain.get("brand_voice", ""))
+            b_rules = st.text_area("📜 Business Rules", value=brain.get("business_rules", ""), height=130)
+            b_sops = st.text_area("⚙️ Standard Operating Procedures (SOPs)", value=brain.get("sops", ""), height=130)
+            b_offers = st.text_area("🎁 Offers, Pricing & Policies", value=brain.get("offers_and_policies", ""), height=110)
+
+            if st.form_submit_button("💾 Save to Company Brain"):
+                RUNTIME_CTRL["company_brain"] = {
+                    "brand_voice": b_voice.strip(),
+                    "business_rules": b_rules.strip(),
+                    "sops": b_sops.strip(),
+                    "offers_and_policies": b_offers.strip(),
+                }
+                st.success("✅ Company Brain അപ്ഡേറ്റ് ചെയ്തു! ഇനി എല്ലാ AI ഏജന്റുകളും ഈ നിയമങ്ങൾ പാലിക്കും.")
+
+        st.markdown("---")
+        st.subheader("📖 Active Company Brain Snapshot")
+        st.markdown(f'<div class="glass-card" style="text-align:left;"><pre style="white-space:pre-wrap; color:#E2E8F0; font-family:inherit;">{get_company_brain_text()}</pre></div>', unsafe_allow_html=True)
+
+    # --- MARKETING CONTENT AGENT ---
+    elif page == "📢 Marketing AI":
+        st.title("📢 Marketing Content Agent")
+        st.caption("Company Brain നിയമങ്ങളും നിലവിലെ കടയിലെ സ്റ്റോക്കും അടിസ്ഥാനമാക്കി പ്രൊമോഷൻ മെസ്സേജുകളും പോസ്റ്റുകളും തയ്യാറാക്കാം.")
+
+        with st.form("marketing_agent_form"):
+            m_c1, m_c2 = st.columns(2)
+            m_channel = m_c1.selectbox(
+                "📱 Channel / Format",
+                ["WhatsApp Promo Message", "Instagram / Facebook Caption", "Google Business Update", "Customer Offer Broadcast"]
+            )
+            m_audience = m_c2.text_input("🎯 Target Audience", value="Local customers & regular buyers")
+
+            m_topic = st.text_input(
+                "✨ Offer / Product / Campaign Topic",
+                placeholder="ഉദാഹരണത്തിന്: ഫ്രഷ് ചായപ്പൊടി, പഞ്ചസാര, അരി സ്റ്റോക്ക് — ഹോം ഡെലിവറി ലഭ്യം"
+            )
+            m_notes = st.text_area(
+                "📝 Extra Details (Discount, Timing, Phone)",
+                placeholder="e.g. Limited stock today, order before 7 PM...",
+                height=80
+            )
+            gen_mkt_btn = st.form_submit_button("🚀 Generate Marketing Content")
+
+            if gen_mkt_btn:
+                if not user_flags["ai_enabled"]:
+                    st.error("🚫 AI access is turned off by Admin for this account.")
+                else:
+                    with st.spinner("Generating marketing copy using Company Brain & Stock..."):
+                        st.session_state.generated_marketing_copy = generate_marketing_content(
+                            channel=m_channel,
+                            topic_or_offer=m_topic.strip(),
+                            target_audience=m_audience.strip(),
+                            extra_notes=m_notes.strip()
+                        )
+
+        if st.session_state.generated_marketing_copy:
+            st.markdown("#### ✍️ Ready Marketing Copy")
+            edited_copy = st.text_area(
+                "Edit before sending if needed:",
+                value=st.session_state.generated_marketing_copy,
+                height=210,
+                key="marketing_copy_editor"
+            )
+            st.session_state.generated_marketing_copy = edited_copy
+
+            if st.button("📲 Send Copy via WhatsApp (Twilio)", key="send_mkt_wa_btn"):
+                sent_ok = send_whatsapp_auto(edited_copy)
+                if sent_ok:
+                    st.success("✅ Marketing message WhatsApp വഴി അയച്ചു!")
+                else:
+                    st.info("ℹ️ WhatsApp അയക്കാൻ Twilio secrets പരിശോധിക്കുക അല്ലെങ്കിൽ മുകളിലെ ടെക്സ്റ്റ് കോപ്പി ചെയ്ത് ഉപയോഗിക്കുക.")
 
     # --- ADD ENTRY ---
     elif page == "💰 Add Entry":
@@ -2910,10 +3073,12 @@ else:
                         try:
                             df_debts_ctx = load_debts_data(DIRECT_CSV_URL, current_user=st.session_state.user, sheet_enabled=user_flags["sheet_enabled"])
                             full_ctx = build_full_financial_context(df, df_debts_ctx)
+                            brain_ctx = get_company_brain_text()
                             client = Groq(api_key=GROQ_API_KEY)
 
                             router_system = (
                                 "You are PAICHI AI financial router & analyst. Analyze the user's input in Malayalam, English, Arabic, or Hindi. "
+                                f"COMPANY BRAIN (RULES & SOPs):\n{brain_ctx}\n\n"
                                 f"LIVE APP DATA & TRANSACTION LEDGER: {full_ctx} "
                                 "CRITICAL RULES:\n"
                                 "- If the user is ASKING a question, requesting a summary, asking for category totals, asking for date-range totals, or asking advice/math, ALWAYS choose action='answer'. Calculate exact sums from the TRANSACTION LEDGER for the requested date range and/or category!\n"
