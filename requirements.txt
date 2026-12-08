@@ -18,3 +18,4 @@ streamlit-autorefresh
 fpdf
 streamlit-calendar
 twilio
+yfinance 
