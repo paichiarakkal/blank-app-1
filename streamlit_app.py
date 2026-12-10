@@ -12,6 +12,7 @@ import io
 import re
 import cv2
 import tempfile
+from PIL import Image
 from groq import Groq
 from streamlit_calendar import calendar
 
@@ -54,6 +55,8 @@ if "auth" not in st.session_state:
     st.session_state.auth, st.session_state.user = False, ""
 if "messages" not in st.session_state:
     st.session_state.messages = []
+if "scanned_bill_df" not in st.session_state:
+    st.session_state.scanned_bill_df = None
 
 
 def flash_success(msg):
@@ -212,6 +215,71 @@ def execute_add_feedback(shop, feedback, rating):
         "rating": int(rating),
     }
     return "Success" if post_to_sheet(payload) else "Failed"
+
+
+# --- MULTI-ITEM BILL SCANNER HELPER ---
+def extract_bill_items_from_image(image_bytes: bytes, default_shop: str = "Shop 1", default_type: str = "Debit"):
+    if not GROQ_API_KEY:
+        return [], "Groq API Key ലഭ്യമല്ല!"
+    try:
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        img.thumbnail((1280, 1280))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        b64_img = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+        client = Groq(api_key=GROQ_API_KEY)
+        prompt = (
+            "Extract EVERY expense or sale line item from this bill/receipt/handwritten note image. "
+            "Do NOT include grand total / subtotal / tax summary lines unless they are standalone items. "
+            "Translate Malayalam or other language item names into clear English (keep concise). "
+            "Return ONLY a valid JSON array (no markdown, no explanation) in this format:\n"
+            '[{"item": "Sugar", "amount": 120, "type": "Debit"}]'
+        )
+
+        resp = client.chat.completions.create(
+            model=VISION_MODEL,
+            temperature=0.1,
+            max_tokens=900,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                    ],
+                }
+            ],
+        )
+
+        raw_txt = (resp.choices[0].message.content or "").strip()
+        match = re.search(r"\[.*\]", raw_txt, re.DOTALL)
+        if not match:
+            return [], "ബില്ലിൽ നിന്ന് ഐറ്റങ്ങൾ വേർതിരിക്കാൻ സാധിച്ചില്ല."
+
+        arr = json.loads(match.group(0))
+        cleaned = []
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        for row in arr:
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("item", "")).strip()
+            amt_raw = re.sub(r"[^0-9.]", "", str(row.get("amount", 0)))
+            amt = float(amt_raw) if amt_raw else 0.0
+            row_type = "Credit" if str(row.get("type", default_type)).strip().lower() == "credit" else "Debit"
+            if default_type in ["Debit", "Credit"]:
+                row_type = default_type
+            if name and amt > 0:
+                cleaned.append({
+                    "Date": now_str,
+                    "Shop": default_shop,
+                    "Item": name,
+                    "Amount": amt,
+                    "Type": row_type,
+                })
+        return cleaned, None
+    except Exception as e:
+        return [], f"Bill Scan Error: {str(e)}"
 
 
 # --- EXPORT & CALENDAR HELPERS ---
@@ -464,6 +532,7 @@ else:
     menu = [
         "📊 Dashboard",
         "💰 Add Finance",
+        "📸 Bill Scanner",
         "📦 Stock Management",
         "👨‍💼 Staff Salary",
         "⭐ Feedback",
@@ -510,16 +579,12 @@ else:
             )
             st.plotly_chart(fig, use_container_width=True)
 
-            # --- SHOP-WISE SHEET DOWNLOAD SECTION ---
             st.markdown("---")
             st.subheader("📥 Download Shop-wise Sheet (CSV / Excel / PDF)")
             available_shops = ["All Shops"] + sorted(df_fin["Shop"].dropna().unique().tolist())
             selected_shop = st.selectbox("🏪 Select Shop to View & Download", available_shops, key="dash_shop_filter")
 
-            if selected_shop == "All Shops":
-                filtered_fin = df_fin.copy()
-            else:
-                filtered_fin = df_fin[df_fin["Shop"] == selected_shop].copy()
+            filtered_fin = df_fin.copy() if selected_shop == "All Shops" else df_fin[df_fin["Shop"] == selected_shop].copy()
 
             s_crd = float(filtered_fin["Credit"].sum())
             s_deb = float(filtered_fin["Debit"].sum())
@@ -598,7 +663,76 @@ else:
                 else:
                     st.error("❗ Description-ഉം Amount-ഉം നൽകുക.")
 
-    # --- 3. STOCK MANAGEMENT ---
+    # --- 3. MULTI-ITEM BILL SCANNER ---
+    elif page == "📸 Bill Scanner":
+        st.title("📸 Multi-Item Bill & Photo Scanner")
+        st.caption("ഒരുപാട് എൻട്രികളുള്ള ബില്ലിന്റെയോ ലിസ്റ്റിന്റെയോ ഫോട്ടോ അപ്‌ലോഡ് ചെയ്ത് എല്ലാ ഐറ്റങ്ങളും ഒന്നിച്ച് സേവ് ചെയ്യാം.")
+        show_flash()
+
+        b_shop = st.selectbox("🏪 Select Shop", ["Shop 1", "Shop 2"], key="bill_scan_shop")
+        b_type = st.radio("📌 Default Entry Type", ["Debit", "Credit"], horizontal=True, key="bill_scan_type")
+
+        tab_upload, tab_cam = st.tabs(["📁 Upload Bill Photo", "📷 Take Photo"])
+        bill_bytes = None
+
+        with tab_upload:
+            up_img = st.file_uploader("Upload bill / receipt photo", type=["jpg", "jpeg", "png", "webp"])
+            if up_img:
+                st.image(up_img, caption="Uploaded Bill", use_container_width=True)
+                bill_bytes = up_img.getvalue()
+
+        with tab_cam:
+            cam_img = st.camera_input("Capture bill photo")
+            if cam_img:
+                st.image(cam_img, caption="Captured Bill", use_container_width=True)
+                bill_bytes = cam_img.getvalue()
+
+        if bill_bytes and st.button("🔍 Scan All Items from Photo"):
+            with st.spinner("ബില്ലിലെ എല്ലാ ഐറ്റങ്ങളും വായിക്കുന്നു..."):
+                extracted, err = extract_bill_items_from_image(bill_bytes, default_shop=b_shop, default_type=b_type)
+                if err:
+                    st.error(f"❌ {err}")
+                elif not extracted:
+                    st.warning("⚠️ ഐറ്റങ്ങളൊന്നും കണ്ടെത്താൻ കഴിഞ്ഞില്ല. വ്യക്തമായ ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക.")
+                else:
+                    st.session_state.scanned_bill_df = pd.DataFrame(extracted)
+                    st.success(f"✅ {len(extracted)} ഐറ്റങ്ങൾ കണ്ടെത്തി! ആവശ്യമെങ്കിൽ താഴെയുള്ള പട്ടികയിൽ തിരുത്താം.")
+
+        if st.session_state.scanned_bill_df is not None and not st.session_state.scanned_bill_df.empty:
+            st.markdown("### ✏️ Review & Edit Extracted Items")
+            edited_df = st.data_editor(
+                st.session_state.scanned_bill_df,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="bill_items_editor",
+            )
+
+            total_scan_amt = pd.to_numeric(edited_df["Amount"], errors="coerce").fillna(0.0).sum()
+            st.info(f"📊 **Items:** {len(edited_df)} | **Total Amount:** ₹{total_scan_amt:,.2f}")
+
+            c_save, c_clear = st.columns(2)
+            if c_save.button("💾 Save All Items to Google Sheet"):
+                saved_count = 0
+                for _, r in edited_df.iterrows():
+                    item_val = str(r.get("Item", "")).strip()
+                    amt_val = float(pd.to_numeric(r.get("Amount", 0), errors="coerce") or 0.0)
+                    shop_val = str(r.get("Shop", b_shop)).strip() or b_shop
+                    type_val = "Credit" if str(r.get("Type", b_type)).strip().lower() == "credit" else "Debit"
+                    if item_val and amt_val > 0:
+                        if execute_add_finance(shop_val, item_val, amt_val, type_val) == "Success":
+                            saved_count += 1
+                if saved_count > 0:
+                    st.session_state.scanned_bill_df = None
+                    flash_success(f"✅ {saved_count} എൻട്രികൾ Google Sheet-ലേക്ക് സേവ് ചെയ്തു!")
+                    st.rerun()
+                else:
+                    st.error("❌ എൻട്രികൾ സേവ് ചെയ്യാൻ സാധിച്ചില്ല.")
+
+            if c_clear.button("🗑️ Clear List"):
+                st.session_state.scanned_bill_df = None
+                st.rerun()
+
+    # --- 4. STOCK MANAGEMENT ---
     elif page == "📦 Stock Management":
         st.title("📦 Stock & Inventory")
         show_flash()
@@ -633,7 +767,7 @@ else:
                 pdf_b = generate_pdf(item_history, f"Stock History: {selected_item}", ["Date", "Type", "Quantity"])
                 st.download_button(f"📥 Download {selected_item} PDF", pdf_b, f"{selected_item}_Stock.pdf", "application/pdf")
 
-    # --- 4. STAFF SALARY ---
+    # --- 5. STAFF SALARY ---
     elif page == "👨‍💼 Staff Salary":
         st.title("👨‍💼 Staff Salary Management")
         show_flash()
@@ -661,7 +795,7 @@ else:
                 pdf_b = generate_pdf(emp_history, f"Salary Report: {selected_emp}", ["Date", "Shop", "Debit"])
                 st.download_button(f"📥 Download {selected_emp}'s Salary PDF", pdf_b, f"{selected_emp}_Salary.pdf", "application/pdf")
 
-    # --- 5. CUSTOMER FEEDBACK ---
+    # --- 6. CUSTOMER FEEDBACK ---
     elif page == "⭐ Feedback":
         st.title("⭐ Customer Feedback")
         show_flash()
@@ -677,7 +811,7 @@ else:
                 else:
                     st.error("❗ Feedback എഴുതുക.")
 
-    # --- 6. CALENDAR ---
+    # --- 7. CALENDAR ---
     elif page == "📅 Calendar":
         st.title("📅 Business P&L Calendar")
 
@@ -788,7 +922,7 @@ else:
                     else:
                         st.info("ഈ തീയതിയിൽ എൻട്രികളൊന്നുമില്ല.")
 
-    # --- 7. AI AGENT ---
+    # --- 8. AI AGENT ---
     elif page == "🤖 AI Agent":
         st.title("🤖 PAICHI Business AI Agent")
         if not GROQ_API_KEY:
@@ -858,7 +992,7 @@ else:
                 except Exception as e:
                     st.error(f"AI Error: {str(e)}")
 
-    # --- 8. CCTV AI VISION ---
+    # --- 9. CCTV AI VISION ---
     elif page == "🎥 CCTV AI Vision":
         st.title("🎥 CCTV AI Vision & Footfall Monitor")
         st.write("കടയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും സ്റ്റോക്കും വിശകലനം ചെയ്യാം.")
