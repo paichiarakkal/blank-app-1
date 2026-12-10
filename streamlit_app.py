@@ -28,7 +28,7 @@ except Exception:
     GROQ_API_KEY = ""
 
 VISION_MODEL = "qwen/qwen3.8-27b"
-AGENT_MODEL  = "llama-3.3-70b-versatile" # ഇത് പഴയതാണ്
+AGENT_MODEL  = "openai/gpt-oss-120b" # പുതിയത്
 
 # --- SAFE FORM SUBMIT ---
 def submit_form(api_url, payload):
