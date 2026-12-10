@@ -33,14 +33,14 @@ STOCK_CSV_URL = (st.secrets.get("STOCK_CSV_URL") or "").strip()
 USER_PINS = {"admin": "1234", "shop1": "1111"}
 GROQ_API_KEY = (st.secrets.get("GROQ_API_KEY") or "").strip()
 
+AGENT_MODEL = (st.secrets.get("AGENT_MODEL") or "openai/gpt-oss-120b").strip()
+
 VISION_MODELS = [
     (st.secrets.get("VISION_MODEL") or "").strip(),
-    "llama-3.2-90b-vision-preview",
     "llama-3.2-11b-vision-preview",
+    "llama-3.2-90b-vision-preview",
 ]
 VISION_MODELS = [m for m in VISION_MODELS if m]
-
-AGENT_MODEL = (st.secrets.get("AGENT_MODEL") or "openai/gpt-oss-120b").strip()
 
 # --- STYLING ---
 st.markdown("""
@@ -225,23 +225,27 @@ def execute_add_feedback(shop, feedback, rating):
 
 # --- GROQ VISION HELPER WITH MODEL FALLBACK ---
 def _call_groq_vision_with_fallback(client, content_list, max_tokens=900, temperature=0.1):
+    if not VISION_MODELS:
+        raise RuntimeError("No vision model configured.")
     last_err = None
     for model_name in VISION_MODELS:
         try:
-            resp = client.chat.completions.create(
+            return client.chat.completions.create(
                 model=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 messages=[{"role": "user", "content": content_list}],
             )
-            return resp
         except Exception as e:
             last_err = e
             err_str = str(e).lower()
-            if "404" in err_str or "model_not_found" in err_str or "does not exist" in err_str:
+            if any(k in err_str for k in [
+                "404", "400", "model_not_found", "does not exist",
+                "decommissioned", "no longer supported", "invalid_request_error"
+            ]):
                 continue
             raise
-    raise last_err if last_err else RuntimeError("No vision model available.")
+    raise last_err
 
 
 # --- MULTI-ITEM BILL SCANNER HELPER ---
