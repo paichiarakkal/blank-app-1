@@ -1,16 +1,19 @@
 import streamlit as st
 import pandas as pd
 import requests
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 import random
 import plotly.express as px
 from fpdf import FPDF
 import json
 import base64
 import os
+import io
+import re
 import cv2
 import tempfile
 from groq import Groq
+from streamlit_calendar import calendar
 
 # --- STREAMLIT UI SETUP ---
 st.set_page_config(page_title="PAICHI BUSINESS", layout="wide")
@@ -101,7 +104,7 @@ def _clean_finance_df(df: pd.DataFrame) -> pd.DataFrame:
     for c in cols:
         if c not in out.columns:
             out[c] = "" if c in ["Date", "Shop", "Item"] else 0.0
-    out["Shop"] = out["Shop"].replace("", "Shop 1").fillna("Shop 1")
+    out["Shop"] = out["Shop"].astype(str).str.strip().replace({"": "Shop 1", "nan": "Shop 1"})
     out["Debit"] = pd.to_numeric(out["Debit"], errors="coerce").fillna(0.0)
     out["Credit"] = pd.to_numeric(out["Credit"], errors="coerce").fillna(0.0)
     return out[cols]
@@ -211,7 +214,7 @@ def execute_add_feedback(shop, feedback, rating):
     return "Success" if post_to_sheet(payload) else "Failed"
 
 
-# --- PDF HELPERS ---
+# --- EXPORT & CALENDAR HELPERS ---
 def _find_unicode_font():
     candidates = [
         "/usr/share/fonts/truetype/noto/NotoSansMalayalam-Regular.ttf",
@@ -238,7 +241,7 @@ def generate_pdf(df, title, columns):
 
     pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
     pdf.cell(190, 10, txt=title, ln=True, align="C")
-    pdf.ln(10)
+    pdf.ln(8)
     pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
 
     col_width = 190 / len(columns)
@@ -256,6 +259,13 @@ def generate_pdf(df, title, columns):
             pdf.cell(col_width, 10, txt=_safe(row[col]), border=1)
         pdf.ln()
     return bytes(pdf.output())
+
+
+def generate_excel_bytes(df: pd.DataFrame, sheet_name: str = "Sheet1") -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name=sheet_name[:31])
+    return buf.getvalue()
 
 
 def generate_vision_pdf(report_text):
@@ -284,6 +294,30 @@ def generate_vision_pdf(report_text):
     except Exception:
         pdf.multi_cell(0, 10, txt="Error generating PDF content.")
     return bytes(pdf.output())
+
+
+def build_ics_content(title: str, event_date, message: str = "") -> str:
+    clean_title = re.sub(r"[\r\n]+", " ", (title or "Business Reminder").strip())
+    clean_msg = (message or clean_title).replace("\\", "\\\\").replace("\r\n", "\\n").replace("\n", "\\n")
+    parsed = pd.to_datetime(str(event_date).strip(), errors="coerce")
+    base_date = parsed.date() if not pd.isna(parsed) else datetime.now().date()
+    end_date = base_date + timedelta(days=1)
+    uid = f"{base_date.strftime('%Y%m%d')}-{abs(hash(clean_title)) % 10**8}@paichibusiness.app"
+    dtstamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//PAICHI BUSINESS//Calendar//EN\r\n"
+        "BEGIN:VEVENT\r\n"
+        f"UID:{uid}\r\n"
+        f"DTSTAMP:{dtstamp}\r\n"
+        f"DTSTART;VALUE=DATE:{base_date.strftime('%Y%m%d')}\r\n"
+        f"DTEND;VALUE=DATE:{end_date.strftime('%Y%m%d')}\r\n"
+        f"SUMMARY:{clean_title}\r\n"
+        f"DESCRIPTION:{clean_msg}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
 
 
 # --- AI AGENT TOOLS & VISION ---
@@ -433,6 +467,7 @@ else:
         "📦 Stock Management",
         "👨‍💼 Staff Salary",
         "⭐ Feedback",
+        "📅 Calendar",
         "🤖 AI Agent",
         "🎥 CCTV AI Vision",
     ]
@@ -474,7 +509,68 @@ else:
                 color_discrete_sequence=["#28a745", "#dc3545"],
             )
             st.plotly_chart(fig, use_container_width=True)
-            st.dataframe(df_fin.tail(15).iloc[::-1], use_container_width=True)
+
+            # --- SHOP-WISE SHEET DOWNLOAD SECTION ---
+            st.markdown("---")
+            st.subheader("📥 Download Shop-wise Sheet (CSV / Excel / PDF)")
+            available_shops = ["All Shops"] + sorted(df_fin["Shop"].dropna().unique().tolist())
+            selected_shop = st.selectbox("🏪 Select Shop to View & Download", available_shops, key="dash_shop_filter")
+
+            if selected_shop == "All Shops":
+                filtered_fin = df_fin.copy()
+            else:
+                filtered_fin = df_fin[df_fin["Shop"] == selected_shop].copy()
+
+            s_crd = float(filtered_fin["Credit"].sum())
+            s_deb = float(filtered_fin["Debit"].sum())
+            s_bal = s_crd - s_deb
+
+            sc1, sc2, sc3 = st.columns(3)
+            sc1.metric(f"🏪 {selected_shop} Balance", f"₹{s_bal:,.2f}")
+            sc2.metric("➕ Credit", f"₹{s_crd:,.2f}")
+            sc3.metric("➖ Debit", f"₹{s_deb:,.2f}")
+
+            st.dataframe(filtered_fin.iloc[::-1], use_container_width=True)
+
+            safe_shop_name = re.sub(r"[^A-Za-z0-9_-]+", "_", selected_shop).strip("_") or "Shop"
+            dl1, dl2, dl3 = st.columns(3)
+
+            with dl1:
+                csv_bytes = filtered_fin.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label=f"📄 Download {selected_shop} CSV",
+                    data=csv_bytes,
+                    file_name=f"{safe_shop_name}_Sheet_{datetime.now().strftime('%Y%m%d')}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
+                )
+
+            with dl2:
+                try:
+                    xlsx_bytes = generate_excel_bytes(filtered_fin, sheet_name=selected_shop)
+                    st.download_button(
+                        label=f"📊 Download {selected_shop} Excel",
+                        data=xlsx_bytes,
+                        file_name=f"{safe_shop_name}_Sheet_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
+                except Exception:
+                    st.info("Excel ഡൗൺലോഡിനായി requirements.txt-ൽ openpyxl ചേർക്കുക.")
+
+            with dl3:
+                pdf_bytes = generate_pdf(
+                    filtered_fin,
+                    f"Shop Finance Report: {selected_shop}",
+                    ["Date", "Shop", "Item", "Debit", "Credit"],
+                )
+                st.download_button(
+                    label=f"📑 Download {selected_shop} PDF",
+                    data=pdf_bytes,
+                    file_name=f"{safe_shop_name}_Report_{datetime.now().strftime('%Y%m%d')}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                )
         else:
             st.info("ഷീറ്റിൽ ഇതുവരെ എൻട്രികളൊന്നുമില്ല. '💰 Add Finance' വഴി ആദ്യ എൻട്രി ചേർക്കുക.")
 
@@ -581,7 +677,118 @@ else:
                 else:
                     st.error("❗ Feedback എഴുതുക.")
 
-    # --- 6. AI AGENT ---
+    # --- 6. CALENDAR ---
+    elif page == "📅 Calendar":
+        st.title("📅 Business P&L Calendar")
+
+        with st.expander("📌 Add Calendar Event / Reminder (.ics)", expanded=False):
+            ec1, ec2 = st.columns([2, 1])
+            ev_title = ec1.text_input("Event Title", placeholder="e.g. Stock Audit / Supplier Payment")
+            ev_date = ec2.date_input("Date", value=datetime.now().date())
+            ev_msg = st.text_input("Reminder Note", placeholder="Details to mark on Google Calendar...")
+            ics_data = build_ics_content(ev_title or "Business Reminder", ev_date, ev_msg)
+            st.download_button(
+                label="📥 Download .ics Event (Add to Google Calendar)",
+                data=ics_data.encode("utf-8"),
+                file_name=f"business_event_{ev_date.strftime('%Y%m%d')}.ics",
+                mime="text/calendar",
+                use_container_width=True,
+            )
+
+        if df_fin.empty:
+            st.info("കലണ്ടറിൽ കാണിക്കാൻ ഫിനാൻസ് ഡാറ്റയൊന്നും ഇതുവരെ ഇല്ല.")
+        else:
+            df_cal = df_fin.copy()
+            df_cal["ParsedDate"] = pd.to_datetime(df_cal["Date"], errors="coerce")
+            df_cal = df_cal.dropna(subset=["ParsedDate"]).copy()
+
+            if df_cal.empty:
+                st.info("ശരിയായ തീയതികളുള്ള എൻട്രികളൊന്നും കണ്ടെത്താനായില്ല.")
+            else:
+                cal_shop = st.selectbox(
+                    "🏪 Filter Calendar by Shop",
+                    ["All Shops"] + sorted(df_cal["Shop"].dropna().unique().tolist()),
+                    key="cal_shop_filter",
+                )
+                if cal_shop != "All Shops":
+                    df_cal = df_cal[df_cal["Shop"] == cal_shop].copy()
+
+                df_cal["DayKey"] = df_cal["ParsedDate"].dt.strftime("%Y-%m-%d")
+                df_cal["MonthKey"] = df_cal["ParsedDate"].dt.strftime("%Y-%m")
+                df_cal["MonthLabel"] = df_cal["ParsedDate"].dt.strftime("%B %Y")
+
+                month_pairs = (
+                    df_cal[["MonthKey", "MonthLabel"]]
+                    .drop_duplicates()
+                    .sort_values(by="MonthKey", ascending=False)
+                )
+                month_keys = month_pairs["MonthKey"].tolist()
+                month_labels = month_pairs["MonthLabel"].tolist()
+
+                sel_m_label = st.selectbox("🗓️ Select Month", options=month_labels, index=0)
+                sel_m_key = month_keys[month_labels.index(sel_m_label)]
+
+                m_df = df_cal[df_cal["MonthKey"] == sel_m_key]
+                m_crd = float(m_df["Credit"].sum())
+                m_deb = float(m_df["Debit"].sum())
+                m_net = m_crd - m_deb
+
+                c1, c2, c3 = st.columns(3)
+                c1.metric("➕ Month Credit", f"₹{m_crd:,.2f}")
+                c2.metric("➖ Month Debit", f"₹{m_deb:,.2f}")
+                c3.metric("💰 Month Net", f"₹{m_net:,.2f}")
+
+                daily_sum = df_cal.groupby("DayKey", as_index=False).agg({"Debit": "sum", "Credit": "sum"})
+                events = []
+                for _, r in daily_sum.iterrows():
+                    if r["Credit"] > 0:
+                        events.append({
+                            "title": f"+₹{r['Credit']:,.0f}",
+                            "start": r["DayKey"],
+                            "backgroundColor": "#28a745",
+                            "borderColor": "#28a745",
+                            "textColor": "#ffffff",
+                        })
+                    if r["Debit"] > 0:
+                        events.append({
+                            "title": f"-₹{r['Debit']:,.0f}",
+                            "start": r["DayKey"],
+                            "backgroundColor": "#dc3545",
+                            "borderColor": "#dc3545",
+                            "textColor": "#ffffff",
+                        })
+
+                cal_options = {
+                    "headerToolbar": {
+                        "left": "prev,next today",
+                        "center": "title",
+                        "right": "dayGridMonth",
+                    },
+                    "initialView": "dayGridMonth",
+                    "initialDate": f"{sel_m_key}-01",
+                    "height": "auto",
+                    "dayMaxEvents": True,
+                }
+
+                cal_res = calendar(events=events, options=cal_options, key=f"biz_cal_{cal_shop}_{sel_m_key}")
+
+                selected_day = None
+                if cal_res:
+                    if cal_res.get("callback") == "eventClick":
+                        selected_day = cal_res.get("eventClick", {}).get("event", {}).get("start", "").split("T")[0]
+                    elif cal_res.get("callback") == "dateClick":
+                        selected_day = cal_res.get("dateClick", {}).get("date", "").split("T")[0]
+
+                if selected_day:
+                    st.markdown("---")
+                    st.subheader(f"📋 Transactions on {selected_day}")
+                    day_rows = df_cal[df_cal["DayKey"] == selected_day][["Date", "Shop", "Item", "Debit", "Credit"]]
+                    if not day_rows.empty:
+                        st.dataframe(day_rows, use_container_width=True)
+                    else:
+                        st.info("ഈ തീയതിയിൽ എൻട്രികളൊന്നുമില്ല.")
+
+    # --- 7. AI AGENT ---
     elif page == "🤖 AI Agent":
         st.title("🤖 PAICHI Business AI Agent")
         if not GROQ_API_KEY:
@@ -651,7 +858,7 @@ else:
                 except Exception as e:
                     st.error(f"AI Error: {str(e)}")
 
-    # --- 7. CCTV AI VISION ---
+    # --- 8. CCTV AI VISION ---
     elif page == "🎥 CCTV AI Vision":
         st.title("🎥 CCTV AI Vision & Footfall Monitor")
         st.write("കടയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും സ്റ്റോക്കും വിശകലനം ചെയ്യാം.")
