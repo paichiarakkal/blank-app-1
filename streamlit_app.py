@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import requests
 from datetime import datetime
+import random
 import plotly.express as px
 from fpdf import FPDF
 import json
@@ -22,8 +23,11 @@ WEB_APP_URL = (
     or ""
 ).strip()
 
+FINANCE_CSV_URL = (st.secrets.get("FINANCE_CSV_URL") or "").strip()
+STOCK_CSV_URL = (st.secrets.get("STOCK_CSV_URL") or "").strip()
+
 USER_PINS = {"admin": "1234", "shop1": "1111"}
-GROQ_API_KEY = (st.secrets.get("GROQ_API_KEY", "") or "").strip()
+GROQ_API_KEY = (st.secrets.get("GROQ_API_KEY") or "").strip()
 
 VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
 AGENT_MODEL = "openai/gpt-oss-120b"
@@ -35,7 +39,7 @@ st.markdown("""
     [data-testid="stSidebar"] { background: #e0e0e0 !important; }
     .stButton>button { background-color: #007BFF; color: #ffffff !important; border-radius: 10px; font-weight: bold; }
     .stDownloadButton>button { background-color: #28a745; color: #ffffff !important; border-radius: 10px; font-weight: bold; }
-    .banner { background: #ffffff; padding: 25px; border-radius: 15px; border-left: 10px solid #007BFF; text-align: center; margin-bottom: 25px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+    .banner { background: #ffffff; padding: 25px; border-radius: 15px; border-left: 10px solid #007BFF; text-align: center; margin-bottom: 20px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
     h1, h2, h3, p, label, span { color: #000000 !important; font-weight: bold !important; }
     [data-testid="stChatMessage"] { background-color: #ffffff !important; border-radius: 10px; padding: 15px; border: 1px solid #ccc; color: #000; }
     .banner .b-label { color: #007BFF !important; font-size: 20px; }
@@ -59,72 +63,110 @@ def show_flash():
         st.success(msg)
 
 
-# --- GOOGLE APPS SCRIPT API HELPERS ---
+def _has_valid_url(url: str) -> bool:
+    return bool(url and "YOUR_" not in url and url.startswith("http"))
+
+
+def _append_cache_buster(url: str) -> str:
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}r={random.randint(1, 99999)}"
+
+
+# --- GOOGLE APPS SCRIPT / SHEET HELPERS ---
 def post_to_sheet(payload: dict) -> bool:
-    if not WEB_APP_URL or "YOUR_" in WEB_APP_URL:
-        st.warning("⚠️ Secrets-ൽ WEB_APP_URL ചേർത്തിട്ടില്ല.")
+    if not _has_valid_url(WEB_APP_URL) or "/exec" not in WEB_APP_URL:
+        st.error("❌ Secrets-ൽ ശരിയായ Apps Script Web App URL (.../exec) നൽകിയിട്ടില്ല.")
         return False
     try:
-        r = requests.post(WEB_APP_URL, json=payload, timeout=15)
+        r = requests.post(WEB_APP_URL, json=payload, timeout=20, allow_redirects=True)
         r.raise_for_status()
         res = r.json()
-        if res.get("ok"):
+        if isinstance(res, dict) and res.get("ok"):
             return True
-        st.error(f"❌ Sheet Error: {res.get('error', 'Unknown error')}")
+        st.error(f"❌ Sheet Error: {res.get('error', res) if isinstance(res, dict) else res}")
         return False
     except Exception as e:
         st.error(f"❌ Submission failed: {e}")
         return False
 
 
-@st.cache_data(ttl=10)
+def _clean_finance_df(df: pd.DataFrame) -> pd.DataFrame:
+    cols = ["Date", "Shop", "Item", "Debit", "Credit"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    out = df.copy()
+    out.columns = [str(c).strip() for c in out.columns]
+    if "Shop Name" in out.columns and "Shop" not in out.columns:
+        out.rename(columns={"Shop Name": "Shop"}, inplace=True)
+    for c in cols:
+        if c not in out.columns:
+            out[c] = "" if c in ["Date", "Shop", "Item"] else 0.0
+    out["Shop"] = out["Shop"].replace("", "Shop 1").fillna("Shop 1")
+    out["Debit"] = pd.to_numeric(out["Debit"], errors="coerce").fillna(0.0)
+    out["Credit"] = pd.to_numeric(out["Credit"], errors="coerce").fillna(0.0)
+    return out[cols]
+
+
+def _clean_stock_df(df: pd.DataFrame) -> pd.DataFrame:
+    cols = ["Date", "Item", "Quantity", "Type"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    out = df.copy()
+    out.columns = [str(c).strip() for c in out.columns]
+    for c in cols:
+        if c not in out.columns:
+            out[c] = "" if c in ["Date", "Item", "Type"] else 0.0
+    out["Quantity"] = pd.to_numeric(out["Quantity"], errors="coerce").fillna(0.0)
+    return out[cols]
+
+
+@st.cache_data(ttl=5)
 def load_finance_data():
     cols = ["Date", "Shop", "Item", "Debit", "Credit"]
-    if not WEB_APP_URL or "YOUR_" in WEB_APP_URL:
-        return pd.DataFrame(columns=cols)
-    try:
-        r = requests.get(WEB_APP_URL, params={"type": "finance"}, timeout=15)
-        data = r.json()
-        if data.get("ok"):
-            rows = data.get("rows", [])
-            if not rows:
-                return pd.DataFrame(columns=cols)
-            df = pd.DataFrame(rows)
-            df.columns = df.columns.str.strip()
-            if "Shop Name" in df.columns and "Shop" not in df.columns:
-                df.rename(columns={"Shop Name": "Shop"}, inplace=True)
-            for c in cols:
-                if c not in df.columns:
-                    df[c] = "" if c in ["Date", "Shop", "Item"] else 0.0
-            df["Debit"] = pd.to_numeric(df["Debit"], errors="coerce").fillna(0.0)
-            df["Credit"] = pd.to_numeric(df["Credit"], errors="coerce").fillna(0.0)
-            return df[cols]
-    except Exception:
-        pass
-    return pd.DataFrame(columns=cols)
+    err_msg = None
+
+    if _has_valid_url(WEB_APP_URL) and "/exec" in WEB_APP_URL:
+        try:
+            r = requests.get(_append_cache_buster(WEB_APP_URL), params={"type": "finance"}, timeout=20, allow_redirects=True)
+            r.raise_for_status()
+            data = r.json()
+            if isinstance(data, dict) and data.get("ok"):
+                return _clean_finance_df(pd.DataFrame(data.get("rows", []))), None
+            err_msg = f"Apps Script error: {data.get('error', data) if isinstance(data, dict) else data}"
+        except Exception as e:
+            err_msg = f"Web App read error: {e}"
+    else:
+        err_msg = "WEB_APP_URL (.../exec) Secrets-ൽ സെറ്റ് ചെയ്തിട്ടില്ല."
+
+    if _has_valid_url(FINANCE_CSV_URL) and "output=csv" in FINANCE_CSV_URL:
+        try:
+            df_csv = pd.read_csv(_append_cache_buster(FINANCE_CSV_URL))
+            return _clean_finance_df(df_csv), None
+        except Exception as e:
+            err_msg = f"{err_msg} | CSV fallback error: {e}"
+
+    return pd.DataFrame(columns=cols), err_msg
 
 
-@st.cache_data(ttl=10)
+@st.cache_data(ttl=5)
 def load_stock_data():
     cols = ["Date", "Item", "Quantity", "Type"]
-    if not WEB_APP_URL or "YOUR_" in WEB_APP_URL:
-        return pd.DataFrame(columns=cols)
-    try:
-        r = requests.get(WEB_APP_URL, params={"type": "stock"}, timeout=15)
-        data = r.json()
-        if data.get("ok"):
-            rows = data.get("rows", [])
-            if not rows:
-                return pd.DataFrame(columns=cols)
-            df = pd.DataFrame(rows)
-            df.columns = df.columns.str.strip()
-            for c in cols:
-                if c not in df.columns:
-                    df[c] = "" if c in ["Date", "Item", "Type"] else 0.0
-            df["Quantity"] = pd.to_numeric(df["Quantity"], errors="coerce").fillna(0.0)
-            return df[cols]
-    except Exception:
-        pass
+    if _has_valid_url(WEB_APP_URL) and "/exec" in WEB_APP_URL:
+        try:
+            r = requests.get(_append_cache_buster(WEB_APP_URL), params={"type": "stock"}, timeout=20, allow_redirects=True)
+            r.raise_for_status()
+            data = r.json()
+            if isinstance(data, dict) and data.get("ok"):
+                return _clean_stock_df(pd.DataFrame(data.get("rows", [])))
+        except Exception:
+            pass
+
+    if _has_valid_url(STOCK_CSV_URL) and "output=csv" in STOCK_CSV_URL:
+        try:
+            return _clean_stock_df(pd.read_csv(_append_cache_buster(STOCK_CSV_URL)))
+        except Exception:
+            pass
+
     return pd.DataFrame(columns=cols)
 
 
@@ -401,7 +443,7 @@ else:
         st.session_state.messages = []
         st.rerun()
 
-    df_fin = load_finance_data()
+    df_fin, fin_err = load_finance_data()
     df_stk = load_stock_data()
     t_in = float(df_fin["Credit"].sum()) if not df_fin.empty else 0.0
     t_out = float(df_fin["Debit"].sum()) if not df_fin.empty else 0.0
@@ -409,13 +451,17 @@ else:
 
     # --- 1. DASHBOARD ---
     if page == "📊 Dashboard":
+        if fin_err:
+            st.warning(f"⚠️ {fin_err}")
+
         st.markdown(
             f'<div class="banner"><span class="b-label">Total Business Balance</span><br><span class="b-value">₹{bal:,.2f}</span></div>',
             unsafe_allow_html=True,
         )
-        c1, c2 = st.columns(2)
-        c1.metric("➕ Total Credit (Sales)", f"₹{t_in:,.2f}")
-        c2.metric("➖ Total Debit (Expense)", f"₹{t_out:,.2f}")
+        m1, m2, m3 = st.columns(3)
+        m1.metric("💰 Balance", f"₹{bal:,.2f}")
+        m2.metric("➕ Total Credit (Sales)", f"₹{t_in:,.2f}")
+        m3.metric("➖ Total Debit (Expense)", f"₹{t_out:,.2f}")
 
         st.subheader("📈 Shop-wise Performance")
         if not df_fin.empty:
