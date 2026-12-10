@@ -10,10 +10,11 @@ import base64
 import os
 import cv2
 import tempfile
+import numpy as np
+from PIL import Image
 from groq import Groq
 
 # --- CONFIG ---
-# (ഇവിടെ നിങ്ങളുടെ യഥാർത്ഥ ലിങ്കുകൾ നൽകുക)
 CSV_URL = st.secrets.get("FINANCE_CSV_URL", "YOUR_FINANCE_SHEET_CSV_LINK")
 FORM_API = st.secrets.get("FINANCE_FORM_API", "YOUR_FINANCE_FORM_API")
 STOCK_CSV_URL = st.secrets.get("STOCK_CSV_URL", "YOUR_STOCK_SHEET_CSV_LINK")
@@ -32,7 +33,7 @@ AGENT_MODEL  = "llama-3.3-70b-versatile"
 # --- SAFE FORM SUBMIT ---
 def submit_form(api_url, payload):
     if not api_url or "YOUR_" in api_url:
-        return True # ഡെമോ മോഡിൽ എപ്പോഴും സക്സസ് എന്ന് കാണിക്കും
+        return True 
     try:
         r = requests.post(api_url, data=payload, timeout=10)
         return r.status_code == 200
@@ -86,7 +87,6 @@ def load_finance_data():
         df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0)
         return df
     except Exception:
-        # ഡെമോ ഡാറ്റ (ലിങ്കുകൾ ഇല്ലെങ്കിൽ)
         return pd.DataFrame({
             'Date': ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04'],
             'Shop Name': ['Shop 1', 'Shop 2', 'Shop 1', 'Shop 2'],
@@ -103,7 +103,6 @@ def load_stock_data():
         df['Quantity'] = pd.to_numeric(df['Quantity'], errors='coerce').fillna(0)
         return df
     except Exception:
-        # ഡെമോ ഡാറ്റ
         return pd.DataFrame({
             'Date': ['2026-11-01', '2026-11-02', '2026-11-03'],
             'Item': ['Sugar', 'Sugar', 'Milk'],
@@ -303,6 +302,17 @@ def analyze_images_with_groq(images_bytes_list):
     except Exception as e:
         return False, f"Vision Analysis Error: {str(e)}"
 
+def get_ai_business_advice(report_text):
+    if not GROQ_API_KEY:
+        return "API Key missing."
+    try:
+        client = Groq(api_key=GROQ_API_KEY)
+        prompt = f"Based on this CCTV report, give 3 short business improvement tips in Malayalam:\n{report_text}"
+        resp = client.chat.completions.create(model=AGENT_MODEL, messages=[{"role": "user", "content": prompt}], max_tokens=200)
+        return resp.choices[0].message.content
+    except Exception as e:
+        return f"Advice Error: {str(e)}"
+
 def _parse_employee(item_str):
     try:
         if ':' not in item_str: return "Unknown"
@@ -490,44 +500,60 @@ else:
         if not GROQ_API_KEY:
             st.error("Groq API Key ലഭ്യമല്ല!")
 
-        uploaded_file = st.file_uploader("Upload Shop CCTV Photo or Video", type=["jpg", "jpeg", "png", "mp4", "avi", "mov"])
+        # ടാബുകൾ വഴി ഫോട്ടോ, വീഡിയോ, ലൈവ് ക്യാമറ എന്നിവ തിരഞ്ഞെടുക്കാം
+        tab_img, tab_vid, tab_cam = st.tabs(["📸 Upload Photo", "🎬 Upload Video", "📷 Live Camera"])
         
-        if uploaded_file is not None:
-            file_type = uploaded_file.type
-            images_to_analyze = []
-            
-            if "image" in file_type:
-                st.image(uploaded_file, caption="Uploaded Snapshot", use_container_width=True)
-                images_to_analyze = [uploaded_file.getvalue()]
-            elif "video" in file_type:
-                st.video(uploaded_file)
+        images_to_analyze = []
+        
+        with tab_img:
+            img_file = st.file_uploader("Upload Shop Photo", type=["jpg", "jpeg", "png"])
+            if img_file:
+                st.image(img_file, caption="Uploaded Snapshot", use_container_width=True)
+                images_to_analyze = [img_file.getvalue()]
+                
+        with tab_vid:
+            vid_file = st.file_uploader("Upload Shop Video", type=["mp4", "avi", "mov"])
+            if vid_file:
+                st.video(vid_file)
                 with st.spinner("വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കുന്നു..."):
-                    images_to_analyze = extract_frames_from_video(uploaded_file.getvalue(), num_frames=3)
+                    images_to_analyze = extract_frames_from_video(vid_file.getvalue(), num_frames=3)
                     if not images_to_analyze:
                         st.error("❌ വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കാൻ സാധിച്ചില്ല.")
-                        st.stop()
-                    st.success(f"✅ വീഡിയോയിൽ നിന്ന് {len(images_to_analyze)} ഫ്രെയിമുകൾ എടുത്തു.")
+                    else:
+                        st.success(f"✅ വീഡിയോയിൽ നിന്ന് {len(images_to_analyze)} ഫ്രെയിമുകൾ എടുത്തു.")
+                        
+        with tab_cam:
+            cam_img = st.camera_input("Take a live photo from your camera")
+            if cam_img:
+                st.image(cam_img, caption="Captured Photo", use_container_width=True)
+                images_to_analyze = [cam_img.getvalue()]
 
-            if st.button("🔍 Analyze with AI"):
-                if images_to_analyze:
-                    with st.spinner("AI വിശകലനം ചെയ്യുന്നു..."):
-                        ok, analysis_result = analyze_images_with_groq(images_to_analyze)
-                        st.subheader("📊 AI Analysis Report")
-                        if ok:
-                            st.success(analysis_result)
-                            st.session_state['last_vision_report'] = analysis_result
-                        else:
-                            st.error(analysis_result)
+        if st.button("🔍 Analyze with AI"):
+            if images_to_analyze:
+                with st.spinner("AI വിശകലനം ചെയ്യുന്നു..."):
+                    ok, analysis_result = analyze_images_with_groq(images_to_analyze)
+                    st.subheader("📊 AI Analysis Report")
+                    if ok:
+                        st.success(analysis_result)
+                        st.session_state['last_vision_report'] = analysis_result
+                    else:
+                        st.error(analysis_result)
 
-        # PDF റിപ്പോർട്ട് ഡൗൺലോഡ് ചെയ്യാനുള്ള സൗകര്യം
+        # PDF റിപ്പോർട്ട് & AI ബിസിനസ്സ് അഡ്വൈസ്
         if 'last_vision_report' in st.session_state:
             st.markdown("---")
-            st.subheader("📄 Download Report")
             
-            pdf_bytes = generate_vision_pdf(st.session_state['last_vision_report'])
-            st.download_button(
-                label="📥 Download PDF Report",
-                data=pdf_bytes,
-                file_name=f"CCTV_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
-                mime="application/pdf"
-            )
+            c1, c2 = st.columns(2)
+            with c1:
+                pdf_bytes = generate_vision_pdf(st.session_state['last_vision_report'])
+                st.download_button(
+                    label="📥 Download PDF Report",
+                    data=pdf_bytes,
+                    file_name=f"CCTV_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
+                    mime="application/pdf"
+                )
+            with c2:
+                if st.button("🧠 Get AI Business Advice"):
+                    with st.spinner("AI ഉപദേശം തയ്യാറാക്കുന്നു..."):
+                        advice = get_ai_business_advice(st.session_state['last_vision_report'])
+                        st.info(advice)
