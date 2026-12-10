@@ -8,7 +8,7 @@ from fpdf import FPDF
 import json
 import base64
 import os
-import cv2  # വീഡിയോ പ്രോസസ്സിംഗിനായി
+import cv2
 import tempfile
 from groq import Groq
 
@@ -281,6 +281,34 @@ def _parse_employee(item_str):
     except Exception:
         return "Unknown"
 
+def generate_vision_pdf(report_text):
+    pdf = FPDF()
+    pdf.add_page()
+    font_path = _find_unicode_font()
+    has_unicode = False
+    if font_path:
+        try:
+            pdf.add_font("UFont", "", font_path)
+            has_unicode = True
+        except:
+            pass
+    
+    pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
+    pdf.cell(190, 10, txt="CCTV AI Vision Report", ln=True, align='C')
+    pdf.ln(10)
+    pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
+    
+    try:
+        if has_unicode:
+            pdf.multi_cell(0, 10, txt=report_text)
+        else:
+            safe_text = report_text.encode('ascii', 'ignore').decode('ascii')
+            pdf.multi_cell(0, 10, txt=safe_text)
+    except Exception:
+        pdf.multi_cell(0, 10, txt="Error generating PDF content.")
+        
+    return bytes(pdf.output())
+
 # --- 🔒 LOGIN ---
 if not st.session_state.auth:
     _, mid, _ = st.columns([1, 2, 1])
@@ -406,6 +434,7 @@ else:
         st.title("🤖 PAICHI Business AI Agent")
         if not GROQ_API_KEY:
             st.error("Groq API Key ലഭ്യമല്ല!")
+            
         for message in st.session_state.messages:
             with st.chat_message(message["role"]):
                 st.markdown(message["content"])
@@ -430,8 +459,9 @@ else:
                         for tool_call in response_message.tool_calls:
                             try:
                                 args = json.loads(tool_call.function.arguments)
-                            except:
+                            except Exception:
                                 continue
+                                
                             if tool_call.function.name == "add_finance":
                                 res = execute_add_finance(args["shop"], args["item"], args["amount"], args["type"])
                                 replies.append(f"✅ {args['shop']}-ൽ '{args['item']}' എൻട്രി ഇട്ടു!" if res == "Success" else "❌ എൻട്രി ഇടാൻ പറ്റിയില്ല.")
@@ -439,7 +469,7 @@ else:
                                 res = execute_add_stock(args["item_name"], args["qty"], args["stock_type"])
                                 replies.append(f"✅ {args['item_name']} അപ്ഡേറ്റ് ചെയ്തു!" if res == "Success" else "❌ സ്റ്റോക്ക് അപ്ഡേറ്റ് പറ്റിയില്ല.")
                         ai_reply = "\n\n".join(replies)
-                    
+                    else:
                         ai_reply = response_message.content or ""
 
                     st.session_state.messages.append({"role": "assistant", "content": ai_reply})
@@ -450,80 +480,52 @@ else:
                 except Exception as e:
                     st.error(f"AI Error: {str(e)}")
 
-# --- 6. CCTV AI VISION ---
+    # --- 6. CCTV AI VISION ---
+    elif page == "🎥 CCTV AI Vision":
+        st.title("🎥 CCTV AI Vision & Footfall Monitor")
+        st.write("കടയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും സ്റ്റോക്കും വിശകലനം ചെയ്യാം.")
 
-elif page == "🎥 CCTV AI Vision":
-    st.title("🎥 CCTV AI Vision & Footfall Monitor")
-    st.write("കടയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും സ്റ്റോക്കും വിശകലനം ചെയ്യാം.")
+        if not GROQ_API_KEY:
+            st.error("Groq API Key ലഭ്യമല്ല!")
 
-    if not GROQ_API_KEY:
-        st.error("Groq API Key ലഭ്യമല്ല!")
-
-    uploaded_file = st.file_uploader("Upload Shop CCTV Photo or Video", type=["jpg", "jpeg", "png", "mp4", "avi", "mov"])
-    
-    if uploaded_file is not None:
-        file_type = uploaded_file.type
+        uploaded_file = st.file_uploader("Upload Shop CCTV Photo or Video", type=["jpg", "jpeg", "png", "mp4", "avi", "mov"])
         
-        if "image" in file_type:
-            st.image(uploaded_file, caption="Uploaded Snapshot", use_container_width=True)
-            images_to_analyze = [uploaded_file.getvalue()]
-        elif "video" in file_type:
-            st.video(uploaded_file)
-            with st.spinner("വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കുന്നു..."):
-                images_to_analyze = extract_frames_from_video(uploaded_file.getvalue(), num_frames=3)
-                if not images_to_analyze:
-                    st.error("❌ വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കാൻ സാധിച്ചില്ല.")
-                    st.stop()
-                st.success(f"✅ വീഡിയോയിൽ നിന്ന് {len(images_to_analyze)} ഫ്രെയിമുകൾ എടുത്തു.")
-
-        if st.button("🔍 Analyze with AI"):
-            with st.spinner("AI വിശകലനം ചെയ്യുന്നു..."):
-                ok, analysis_result = analyze_images_with_groq(images_to_analyze)
-                st.subheader("📊 AI Analysis Report")
-                if ok:
-                    st.success(analysis_result)
-                    st.session_state['last_vision_report'] = analysis_result
-                else:
-                    st.error(analysis_result)
-
-    # 🆕 PDF റിപ്പോർട്ട് ഡൗൺലോഡ് ചെയ്യാനുള്ള സൗകര്യം
-    if 'last_vision_report' in st.session_state:
-        st.markdown("---")
-        st.subheader("📄 Download Report")
-        
-        def generate_vision_pdf(report_text):
-            pdf = FPDF()
-            pdf.add_page()
-            font_path = _find_unicode_font()
-            has_unicode = False
-            if font_path:
-                try:
-                    pdf.add_font("UFont", "", font_path)
-                    has_unicode = True
-                except:
-                    pass
+        if uploaded_file is not None:
+            file_type = uploaded_file.type
+            images_to_analyze = []
             
-            pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
-            pdf.cell(190, 10, txt="CCTV AI Vision Report", ln=True, align='C')
-            pdf.ln(10)
-            pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
-            
-            # ടെക്സ്റ്റ് PDF-ലേക്ക് ചേർക്കുന്നു
-            try:
-                if has_unicode:
-                    pdf.multi_cell(0, 10, txt=report_text)
-                else:
-                    safe_text = report_text.encode('ascii', 'ignore').decode('ascii')
-                    pdf.multi_cell(0, 10, txt=safe_text)
-            except Exception:
-                pdf.multi_cell(0, 10, txt="Error generating PDF content.")
-                
-            return bytes(pdf.output())
+            if "image" in file_type:
+                st.image(uploaded_file, caption="Uploaded Snapshot", use_container_width=True)
+                images_to_analyze = [uploaded_file.getvalue()]
+            elif "video" in file_type:
+                st.video(uploaded_file)
+                with st.spinner("വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കുന്നു..."):
+                    images_to_analyze = extract_frames_from_video(uploaded_file.getvalue(), num_frames=3)
+                    if not images_to_analyze:
+                        st.error("❌ വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കാൻ സാധിച്ചില്ല.")
+                        st.stop()
+                    st.success(f"✅ വീഡിയോയിൽ നിന്ന് {len(images_to_analyze)} ഫ്രെയിമുകൾ എടുത്തു.")
 
-        pdf_bytes = generate_vision_pdf(st.session_state['last_vision_report'])
-        st.download_button(
-            label="📥 Download PDF Report",
-            data=pdf_bytes,
-            file_name=f"CCTV_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
-            mime="application/pdf"
-        )
+            if st.button("🔍 Analyze with AI"):
+                if images_to_analyze:
+                    with st.spinner("AI വിശകലനം ചെയ്യുന്നു..."):
+                        ok, analysis_result = analyze_images_with_groq(images_to_analyze)
+                        st.subheader("📊 AI Analysis Report")
+                        if ok:
+                            st.success(analysis_result)
+                            st.session_state['last_vision_report'] = analysis_result
+                        else:
+                            st.error(analysis_result)
+
+        # PDF റിപ്പോർട്ട് ഡൗൺലോഡ് ചെയ്യാനുള്ള സൗകര്യം
+        if 'last_vision_report' in st.session_state:
+            st.markdown("---")
+            st.subheader("📄 Download Report")
+            
+            pdf_bytes = generate_vision_pdf(st.session_state['last_vision_report'])
+            st.download_button(
+                label="📥 Download PDF Report",
+                data=pdf_bytes,
+                file_name=f"CCTV_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
+                mime="application/pdf"
+            )
