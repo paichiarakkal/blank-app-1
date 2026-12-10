@@ -33,8 +33,14 @@ STOCK_CSV_URL = (st.secrets.get("STOCK_CSV_URL") or "").strip()
 USER_PINS = {"admin": "1234", "shop1": "1111"}
 GROQ_API_KEY = (st.secrets.get("GROQ_API_KEY") or "").strip()
 
-VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
-AGENT_MODEL = "openai/gpt-oss-120b"
+VISION_MODELS = [
+    (st.secrets.get("VISION_MODEL") or "").strip(),
+    "llama-3.2-90b-vision-preview",
+    "llama-3.2-11b-vision-preview",
+]
+VISION_MODELS = [m for m in VISION_MODELS if m]
+
+AGENT_MODEL = (st.secrets.get("AGENT_MODEL") or "openai/gpt-oss-120b").strip()
 
 # --- STYLING ---
 st.markdown("""
@@ -217,6 +223,27 @@ def execute_add_feedback(shop, feedback, rating):
     return "Success" if post_to_sheet(payload) else "Failed"
 
 
+# --- GROQ VISION HELPER WITH MODEL FALLBACK ---
+def _call_groq_vision_with_fallback(client, content_list, max_tokens=900, temperature=0.1):
+    last_err = None
+    for model_name in VISION_MODELS:
+        try:
+            resp = client.chat.completions.create(
+                model=model_name,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                messages=[{"role": "user", "content": content_list}],
+            )
+            return resp
+        except Exception as e:
+            last_err = e
+            err_str = str(e).lower()
+            if "404" in err_str or "model_not_found" in err_str or "does not exist" in err_str:
+                continue
+            raise
+    raise last_err if last_err else RuntimeError("No vision model available.")
+
+
 # --- MULTI-ITEM BILL SCANNER HELPER ---
 def extract_bill_items_from_image(image_bytes: bytes, default_shop: str = "Shop 1", default_type: str = "Debit"):
     if not GROQ_API_KEY:
@@ -237,19 +264,14 @@ def extract_bill_items_from_image(image_bytes: bytes, default_shop: str = "Shop 
             '[{"item": "Sugar", "amount": 120, "type": "Debit"}]'
         )
 
-        resp = client.chat.completions.create(
-            model=VISION_MODEL,
-            temperature=0.1,
-            max_tokens=900,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                    ],
-                }
+        resp = _call_groq_vision_with_fallback(
+            client,
+            [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
             ],
+            max_tokens=900,
+            temperature=0.1,
         )
 
         raw_txt = (resp.choices[0].message.content or "").strip()
@@ -472,11 +494,7 @@ def analyze_images_with_groq(images_bytes_list):
                 "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
             })
 
-        completion = client.chat.completions.create(
-            model=VISION_MODEL,
-            messages=[{"role": "user", "content": content_list}],
-            max_tokens=800,
-        )
+        completion = _call_groq_vision_with_fallback(client, content_list, max_tokens=800, temperature=0.2)
         return True, completion.choices[0].message.content
     except Exception as e:
         return False, f"Vision Analysis Error: {str(e)}"
