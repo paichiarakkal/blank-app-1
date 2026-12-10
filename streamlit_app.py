@@ -439,7 +439,7 @@ else:
                                 res = execute_add_stock(args["item_name"], args["qty"], args["stock_type"])
                                 replies.append(f"✅ {args['item_name']} അപ്ഡേറ്റ് ചെയ്തു!" if res == "Success" else "❌ സ്റ്റോക്ക് അപ്ഡേറ്റ് പറ്റിയില്ല.")
                         ai_reply = "\n\n".join(replies)
-                    else:
+                    
                         ai_reply = response_message.content or ""
 
                     st.session_state.messages.append({"role": "assistant", "content": ai_reply})
