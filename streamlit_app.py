@@ -39,6 +39,7 @@ VISION_MODELS = [
     (st.secrets.get("VISION_MODEL") or "").strip(),
     "llama-3.2-11b-vision-preview",
     "llama-3.2-90b-vision-preview",
+AGENT_MODEL = "openai/gpt-oss-120b"
 ]
 VISION_MODELS = [m for m in VISION_MODELS if m]
 
