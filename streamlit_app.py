@@ -451,6 +451,7 @@ else:
                     st.error(f"AI Error: {str(e)}")
 
 # --- 6. CCTV AI VISION ---
+
 elif page == "🎥 CCTV AI Vision":
     st.title("🎥 CCTV AI Vision & Footfall Monitor")
     st.write("കടയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും സ്റ്റോക്കും വിശകലനം ചെയ്യാം.")
