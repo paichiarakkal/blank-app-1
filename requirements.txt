@@ -19,4 +19,4 @@ fpdf
 streamlit-calendar
 twilio
 yfinance 
-cv2
+opencv-python-headless
