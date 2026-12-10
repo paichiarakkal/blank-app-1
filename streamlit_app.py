@@ -13,10 +13,11 @@ import tempfile
 from groq import Groq
 
 # --- CONFIG ---
-CSV_URL = "YOUR_FINANCE_SHEET_CSV_LINK"
-FORM_API = "YOUR_FINANCE_FORM_API"
-STOCK_CSV_URL = "YOUR_STOCK_SHEET_CSV_LINK"
-STOCK_FORM_API = "YOUR_STOCK_FORM_API"
+# (ഇവിടെ നിങ്ങളുടെ യഥാർത്ഥ ലിങ്കുകൾ നൽകുക)
+CSV_URL = st.secrets.get("FINANCE_CSV_URL", "YOUR_FINANCE_SHEET_CSV_LINK")
+FORM_API = st.secrets.get("FINANCE_FORM_API", "YOUR_FINANCE_FORM_API")
+STOCK_CSV_URL = st.secrets.get("STOCK_CSV_URL", "YOUR_STOCK_SHEET_CSV_LINK")
+STOCK_FORM_API = st.secrets.get("STOCK_FORM_API", "YOUR_STOCK_FORM_API")
 
 USER_PINS = {"admin": "1234", "shop1": "1111"}
 
@@ -31,7 +32,7 @@ AGENT_MODEL  = "llama-3.3-70b-versatile"
 # --- SAFE FORM SUBMIT ---
 def submit_form(api_url, payload):
     if not api_url or "YOUR_" in api_url:
-        return True
+        return True # ഡെമോ മോഡിൽ എപ്പോഴും സക്സസ് എന്ന് കാണിക്കും
     try:
         r = requests.post(api_url, data=payload, timeout=10)
         return r.status_code == 200
@@ -85,6 +86,7 @@ def load_finance_data():
         df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0)
         return df
     except Exception:
+        # ഡെമോ ഡാറ്റ (ലിങ്കുകൾ ഇല്ലെങ്കിൽ)
         return pd.DataFrame({
             'Date': ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04'],
             'Shop Name': ['Shop 1', 'Shop 2', 'Shop 1', 'Shop 2'],
@@ -101,6 +103,7 @@ def load_stock_data():
         df['Quantity'] = pd.to_numeric(df['Quantity'], errors='coerce').fillna(0)
         return df
     except Exception:
+        # ഡെമോ ഡാറ്റ
         return pd.DataFrame({
             'Date': ['2026-11-01', '2026-11-02', '2026-11-03'],
             'Item': ['Sugar', 'Sugar', 'Milk'],
@@ -150,6 +153,34 @@ def generate_pdf(df, title, columns):
         for col in columns:
             pdf.cell(col_width, 10, txt=_safe(row[col]), border=1)
         pdf.ln()
+    return bytes(pdf.output())
+
+def generate_vision_pdf(report_text):
+    pdf = FPDF()
+    pdf.add_page()
+    font_path = _find_unicode_font()
+    has_unicode = False
+    if font_path:
+        try:
+            pdf.add_font("UFont", "", font_path)
+            has_unicode = True
+        except:
+            pass
+    
+    pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
+    pdf.cell(190, 10, txt="CCTV AI Vision Report", ln=True, align='C')
+    pdf.ln(10)
+    pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
+    
+    try:
+        if has_unicode:
+            pdf.multi_cell(0, 10, txt=report_text)
+        else:
+            safe_text = report_text.encode('ascii', 'ignore').decode('ascii')
+            pdf.multi_cell(0, 10, txt=safe_text)
+    except Exception:
+        pdf.multi_cell(0, 10, txt="Error generating PDF content.")
+        
     return bytes(pdf.output())
 
 # ============================================
@@ -215,7 +246,6 @@ def execute_add_stock(item_name, qty, stock_type):
         return "Success"
     return "Failed"
 
-# 🎥 വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കാനുള്ള ഫങ്ക്ഷൻ
 def extract_frames_from_video(video_bytes, num_frames=3):
     try:
         tfile = tempfile.NamedTemporaryFile(delete=False, suffix='.mp4')
@@ -239,7 +269,7 @@ def extract_frames_from_video(video_bytes, num_frames=3):
         cap.release()
         os.unlink(tfile.name)
         return frames
-    except Exception as e:
+    except Exception:
         return []
 
 def analyze_images_with_groq(images_bytes_list):
@@ -280,34 +310,6 @@ def _parse_employee(item_str):
         return part.split('(')[0].strip() or "Unknown"
     except Exception:
         return "Unknown"
-
-def generate_vision_pdf(report_text):
-    pdf = FPDF()
-    pdf.add_page()
-    font_path = _find_unicode_font()
-    has_unicode = False
-    if font_path:
-        try:
-            pdf.add_font("UFont", "", font_path)
-            has_unicode = True
-        except:
-            pass
-    
-    pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
-    pdf.cell(190, 10, txt="CCTV AI Vision Report", ln=True, align='C')
-    pdf.ln(10)
-    pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
-    
-    try:
-        if has_unicode:
-            pdf.multi_cell(0, 10, txt=report_text)
-        else:
-            safe_text = report_text.encode('ascii', 'ignore').decode('ascii')
-            pdf.multi_cell(0, 10, txt=safe_text)
-    except Exception:
-        pdf.multi_cell(0, 10, txt="Error generating PDF content.")
-        
-    return bytes(pdf.output())
 
 # --- 🔒 LOGIN ---
 if not st.session_state.auth:
