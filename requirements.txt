@@ -19,3 +19,4 @@ fpdf
 streamlit-calendar
 twilio
 yfinance 
+cv2
