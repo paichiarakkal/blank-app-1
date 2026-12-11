@@ -3,6 +3,7 @@ import pandas as pd
 import requests
 from datetime import datetime, timezone, timedelta
 import random
+import hashlib
 import plotly.express as px
 from fpdf import FPDF
 import json
@@ -47,81 +48,110 @@ VISION_MODELS = [m for m in VISION_MODELS if m]
 st.markdown("""
     <style>
     .stApp {
-        background: radial-gradient(circle at top left, #eef4ff 0%, #f4f6f9 48%, #e8eef7 100%);
-        color: #0f172a;
+        background: linear-gradient(135deg, #e2ecff 0%, #f1f5f9 45%, #dbeafe 100%) !important;
+        color: #0f172a !important;
     }
     [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #dde4ee 0%, #cbd5e1 100%) !important;
-        border-right: 1px solid rgba(15, 23, 42, 0.08);
+        background: linear-gradient(180deg, #cbd5e1 0%, #94a3b8 100%) !important;
+        box-shadow: 6px 0 24px rgba(15, 23, 42, 0.14) !important;
     }
-    .stButton>button {
-        background: linear-gradient(145deg, #1d8bff, #0062cc) !important;
+    /* 3D Glossy Action Buttons */
+    div.stButton > button,
+    div.stButton > button:focus {
+        background: linear-gradient(180deg, #3b9eff 0%, #0066cc 100%) !important;
         color: #ffffff !important;
-        border: none !important;
-        border-radius: 12px !important;
-        font-weight: bold !important;
-        box-shadow: 0 5px 0 #004999, 0 10px 18px rgba(0, 123, 255, 0.28) !important;
-        transition: transform 0.14s ease, box-shadow 0.14s ease !important;
-    }
-    .stButton>button:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 7px 0 #004999, 0 14px 22px rgba(0, 123, 255, 0.34) !important;
-    }
-    .stButton>button:active {
-        transform: translateY(3px);
-        box-shadow: 0 2px 0 #004999, 0 5px 10px rgba(0, 123, 255, 0.22) !important;
-    }
-    .stDownloadButton>button {
-        background: linear-gradient(145deg, #34c759, #1f8f3a) !important;
-        color: #ffffff !important;
-        border: none !important;
-        border-radius: 12px !important;
-        font-weight: bold !important;
-        box-shadow: 0 5px 0 #16682a, 0 10px 18px rgba(40, 167, 69, 0.25) !important;
-        transition: transform 0.14s ease, box-shadow 0.14s ease !important;
-    }
-    .stDownloadButton>button:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 7px 0 #16682a, 0 14px 22px rgba(40, 167, 69, 0.32) !important;
-    }
-    .stDownloadButton>button:active {
-        transform: translateY(3px);
-        box-shadow: 0 2px 0 #16682a, 0 5px 10px rgba(40, 167, 69, 0.2) !important;
-    }
-    [data-testid="stMetric"] {
-        background: linear-gradient(160deg, #ffffff 0%, #f8fafc 100%) !important;
-        padding: 16px 18px !important;
-        border-radius: 16px !important;
-        border: 1px solid rgba(15, 23, 42, 0.07) !important;
-        box-shadow: 0 6px 0 #dce3ec, 0 12px 24px rgba(15, 23, 42, 0.08) !important;
-    }
-    .banner {
-        background: linear-gradient(145deg, #ffffff 0%, #f1f6ff 100%);
-        padding: 28px 24px;
-        border-radius: 20px;
-        border-left: 10px solid #007BFF;
-        border-bottom: 5px solid #cbd5e1;
-        text-align: center;
-        margin-bottom: 22px;
-        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+        border: 1px solid rgba(255, 255, 255, 0.35) !important;
+        border-radius: 14px !important;
+        padding: 10px 18px !important;
+        font-weight: 800 !important;
+        box-shadow: 0 6px 0 #003d82, 0 12px 24px rgba(0, 102, 204, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
         transform: translateY(0px);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
+        transition: all 0.14s ease !important;
+    }
+    div.stButton > button:hover {
+        transform: translateY(-3px) scale(1.01) !important;
+        box-shadow: 0 9px 0 #003d82, 0 18px 28px rgba(0, 102, 204, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+    }
+    div.stButton > button:active {
+        transform: translateY(4px) !important;
+        box-shadow: 0 2px 0 #003d82, 0 5px 10px rgba(0, 102, 204, 0.25) !important;
+    }
+
+    /* 3D Download Buttons */
+    div.stDownloadButton > button,
+    div.stDownloadButton > button:focus {
+        background: linear-gradient(180deg, #34d399 0%, #15803d 100%) !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(255, 255, 255, 0.35) !important;
+        border-radius: 14px !important;
+        padding: 10px 18px !important;
+        font-weight: 800 !important;
+        box-shadow: 0 6px 0 #14532d, 0 12px 24px rgba(21, 128, 61, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+        transform: translateY(0px);
+        transition: all 0.14s ease !important;
+    }
+    div.stDownloadButton > button:hover {
+        transform: translateY(-3px) scale(1.01) !important;
+        box-shadow: 0 9px 0 #14532d, 0 18px 28px rgba(21, 128, 61, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+    }
+    div.stDownloadButton > button:active {
+        transform: translateY(4px) !important;
+        box-shadow: 0 2px 0 #14532d, 0 5px 10px rgba(21, 128, 61, 0.25) !important;
+    }
+
+    /* 3D Metric Cards */
+    div[data-testid="stMetric"] {
+        background: linear-gradient(155deg, #ffffff 0%, #eef4ff 100%) !important;
+        padding: 18px 20px !important;
+        border-radius: 18px !important;
+        border: 1px solid rgba(255, 255, 255, 0.9) !important;
+        border-bottom: 5px solid #cbd5e1 !important;
+        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.12), inset 0 2px 0 rgba(255, 255, 255, 0.95) !important;
+        transform: perspective(800px) rotateX(2deg);
+        transition: transform 0.2s ease, box-shadow 0.2s ease !important;
+    }
+    div[data-testid="stMetric"]:hover {
+        transform: perspective(800px) rotateX(0deg) translateY(-4px) !important;
+        box-shadow: 0 20px 36px rgba(15, 23, 42, 0.18) !important;
+    }
+
+    /* 3D Floating Hero Banner */
+    .banner {
+        background: linear-gradient(145deg, #ffffff 0%, #e0edff 100%) !important;
+        padding: 30px 26px !important;
+        border-radius: 24px !important;
+        border-left: 12px solid #007BFF !important;
+        border-bottom: 7px solid #94a3b8 !important;
+        border-top: 2px solid rgba(255, 255, 255, 0.95) !important;
+        text-align: center !important;
+        margin-bottom: 24px !important;
+        box-shadow: 0 20px 38px rgba(15, 23, 42, 0.16), inset 0 2px 6px rgba(255, 255, 255, 0.9) !important;
+        transform: perspective(900px) rotateX(3deg);
+        transition: transform 0.22s ease, box-shadow 0.22s ease !important;
     }
     .banner:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 18px 34px rgba(15, 23, 42, 0.16);
+        transform: perspective(900px) rotateX(0deg) translateY(-4px) !important;
+        box-shadow: 0 26px 46px rgba(15, 23, 42, 0.22) !important;
     }
+
+    /* 3D Dataframes & Chat Messages */
+    div[data-testid="stDataFrame"],
+    div[data-testid="stChatMessage"] {
+        background: linear-gradient(160deg, #ffffff 0%, #f8fafc 100%) !important;
+        border-radius: 18px !important;
+        padding: 12px !important;
+        border: 1px solid rgba(15, 23, 42, 0.08) !important;
+        border-bottom: 5px solid #cbd5e1 !important;
+        box-shadow: 0 14px 26px rgba(15, 23, 42, 0.1) !important;
+    }
+
     h1, h2, h3, p, label, span { color: #000000 !important; font-weight: bold !important; }
-    [data-testid="stChatMessage"] {
-        background: linear-gradient(160deg, #ffffff 0%, #f9fbff 100%) !important;
-        border-radius: 16px;
-        padding: 15px;
-        border: 1px solid rgba(15, 23, 42, 0.1);
-        box-shadow: 0 5px 0 #e2e8f0, 0 10px 20px rgba(15, 23, 42, 0.06);
-        color: #000;
+    .banner .b-label { color: #0066cc !important; font-size: 20px !important; letter-spacing: 0.5px; }
+    .banner .b-value {
+        color: #0f172a !important;
+        font-size: 44px !important;
+        text-shadow: 0 3px 0 rgba(0, 102, 204, 0.14), 0 8px 16px rgba(15, 23, 42, 0.12);
     }
-    .banner .b-label { color: #007BFF !important; font-size: 20px; letter-spacing: 0.4px; }
-    .banner .b-value { color: #000000 !important; font-size: 42px; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.06); }
     </style>
 """, unsafe_allow_html=True)
 
@@ -150,6 +180,21 @@ def _has_valid_url(url: str) -> bool:
 def _append_cache_buster(url: str) -> str:
     sep = "&" if "?" in url else "?"
     return f"{url}{sep}r={random.randint(1, 99999)}"
+
+
+def _make_auth_token(role_name: str) -> str:
+    secret_salt = (st.secrets.get("AUTH_SECRET") or GROQ_API_KEY or "paichi_default_salt").strip()
+    pin_val = USER_PINS.get(role_name, "")
+    raw = f"{role_name}:{pin_val}:{secret_salt}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+qp_user = str(st.query_params.get("u", "")).strip().lower()
+qp_tok = str(st.query_params.get("tok", "")).strip()
+
+if not st.session_state.auth and qp_user in USER_PINS and qp_tok == _make_auth_token(qp_user):
+    st.session_state.auth = True
+    st.session_state.user = qp_user
 
 
 # --- GOOGLE APPS SCRIPT / SHEET HELPERS ---
@@ -613,6 +658,8 @@ if not st.session_state.auth:
         if st.button("LOGIN"):
             if USER_PINS.get(u) == pin:
                 st.session_state.auth, st.session_state.user = True, u
+                st.query_params["u"] = u
+                st.query_params["tok"] = _make_auth_token(u)
                 st.rerun()
             else:
                 st.error("❌ Incorrect PIN!")
@@ -640,7 +687,9 @@ else:
 
     if st.sidebar.button("Logout"):
         st.session_state.auth = False
+        st.session_state.user = ""
         st.session_state.messages = []
+        st.query_params.clear()
         st.rerun()
 
     df_fin, fin_err = load_finance_data()
@@ -672,6 +721,10 @@ else:
                 y=["Credit", "Debit"],
                 barmode="group",
                 color_discrete_sequence=["#28a745", "#dc3545"],
+            )
+            fig.update_layout(
+                paper_bgcolor="rgba(255,255,255,0.92)",
+                plot_bgcolor="rgba(248,250,252,0.9)",
             )
             st.plotly_chart(fig, use_container_width=True)
 
