@@ -44,113 +44,124 @@ VISION_MODELS = [
 ]
 VISION_MODELS = [m for m in VISION_MODELS if m]
 
-# --- 3D & MODERN STYLING ---
+# --- 3D PURPLE MIX GLASS STYLING ---
 st.markdown("""
     <style>
     .stApp {
-        background: linear-gradient(135deg, #e2ecff 0%, #f1f5f9 45%, #dbeafe 100%) !important;
-        color: #0f172a !important;
+        background: radial-gradient(circle at 15% 15%, #e9d5ff 0%, #f3e8ff 38%, #ddd6fe 75%, #c4b5fd 100%) !important;
+        color: #1e1035 !important;
     }
     [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #cbd5e1 0%, #94a3b8 100%) !important;
-        box-shadow: 6px 0 24px rgba(15, 23, 42, 0.14) !important;
+        background: linear-gradient(180deg, rgba(168, 85, 247, 0.35) 0%, rgba(109, 40, 217, 0.45) 100%) !important;
+        backdrop-filter: blur(16px) !important;
+        -webkit-backdrop-filter: blur(16px) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.45) !important;
+        box-shadow: 8px 0 28px rgba(76, 29, 149, 0.18) !important;
     }
-    /* 3D Glossy Action Buttons */
+
+    /* 3D Glossy Purple Buttons */
     div.stButton > button,
     div.stButton > button:focus {
-        background: linear-gradient(180deg, #3b9eff 0%, #0066cc 100%) !important;
+        background: linear-gradient(180deg, #a855f7 0%, #6d28d9 100%) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.35) !important;
+        border: 1px solid rgba(255, 255, 255, 0.45) !important;
         border-radius: 14px !important;
         padding: 10px 18px !important;
         font-weight: 800 !important;
-        box-shadow: 0 6px 0 #003d82, 0 12px 24px rgba(0, 102, 204, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+        box-shadow: 0 6px 0 #4c1d95, 0 14px 24px rgba(109, 40, 217, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
         transform: translateY(0px);
         transition: all 0.14s ease !important;
     }
     div.stButton > button:hover {
         transform: translateY(-3px) scale(1.01) !important;
-        box-shadow: 0 9px 0 #003d82, 0 18px 28px rgba(0, 102, 204, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+        box-shadow: 0 9px 0 #4c1d95, 0 18px 30px rgba(109, 40, 217, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
     }
     div.stButton > button:active {
         transform: translateY(4px) !important;
-        box-shadow: 0 2px 0 #003d82, 0 5px 10px rgba(0, 102, 204, 0.25) !important;
+        box-shadow: 0 2px 0 #4c1d95, 0 6px 12px rgba(109, 40, 217, 0.25) !important;
     }
 
-    /* 3D Download Buttons */
+    /* 3D Violet-Purple Download Buttons */
     div.stDownloadButton > button,
     div.stDownloadButton > button:focus {
-        background: linear-gradient(180deg, #34d399 0%, #15803d 100%) !important;
+        background: linear-gradient(180deg, #c084fc 0%, #7e22ce 100%) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.35) !important;
+        border: 1px solid rgba(255, 255, 255, 0.45) !important;
         border-radius: 14px !important;
         padding: 10px 18px !important;
         font-weight: 800 !important;
-        box-shadow: 0 6px 0 #14532d, 0 12px 24px rgba(21, 128, 61, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
+        box-shadow: 0 6px 0 #581c87, 0 14px 24px rgba(126, 34, 206, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
         transform: translateY(0px);
         transition: all 0.14s ease !important;
     }
     div.stDownloadButton > button:hover {
         transform: translateY(-3px) scale(1.01) !important;
-        box-shadow: 0 9px 0 #14532d, 0 18px 28px rgba(21, 128, 61, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+        box-shadow: 0 9px 0 #581c87, 0 18px 30px rgba(126, 34, 206, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
     }
     div.stDownloadButton > button:active {
         transform: translateY(4px) !important;
-        box-shadow: 0 2px 0 #14532d, 0 5px 10px rgba(21, 128, 61, 0.25) !important;
+        box-shadow: 0 2px 0 #581c87, 0 6px 12px rgba(126, 34, 206, 0.25) !important;
     }
 
-    /* 3D Metric Cards */
+    /* Purple Glass 3D Metric Cards */
     div[data-testid="stMetric"] {
-        background: linear-gradient(155deg, #ffffff 0%, #eef4ff 100%) !important;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(237, 233, 254, 0.65) 100%) !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
         padding: 18px 20px !important;
-        border-radius: 18px !important;
-        border: 1px solid rgba(255, 255, 255, 0.9) !important;
-        border-bottom: 5px solid #cbd5e1 !important;
-        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.12), inset 0 2px 0 rgba(255, 255, 255, 0.95) !important;
+        border-radius: 20px !important;
+        border: 1px solid rgba(255, 255, 255, 0.75) !important;
+        border-bottom: 5px solid rgba(139, 92, 246, 0.45) !important;
+        box-shadow: 0 14px 28px rgba(88, 28, 135, 0.14), inset 0 2px 2px rgba(255, 255, 255, 0.85) !important;
         transform: perspective(800px) rotateX(2deg);
         transition: transform 0.2s ease, box-shadow 0.2s ease !important;
     }
     div[data-testid="stMetric"]:hover {
         transform: perspective(800px) rotateX(0deg) translateY(-4px) !important;
-        box-shadow: 0 20px 36px rgba(15, 23, 42, 0.18) !important;
+        box-shadow: 0 20px 36px rgba(88, 28, 135, 0.22) !important;
     }
 
-    /* 3D Floating Hero Banner */
+    /* Purple Glass 3D Hero Banner */
     .banner {
-        background: linear-gradient(145deg, #ffffff 0%, #e0edff 100%) !important;
+        background: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(221, 214, 254, 0.72) 55%, rgba(243, 232, 255, 0.78) 100%) !important;
+        backdrop-filter: blur(18px) !important;
+        -webkit-backdrop-filter: blur(18px) !important;
         padding: 30px 26px !important;
         border-radius: 24px !important;
-        border-left: 12px solid #007BFF !important;
-        border-bottom: 7px solid #94a3b8 !important;
-        border-top: 2px solid rgba(255, 255, 255, 0.95) !important;
+        border-left: 12px solid #7c3aed !important;
+        border-bottom: 7px solid rgba(109, 40, 217, 0.45) !important;
+        border-top: 2px solid rgba(255, 255, 255, 0.9) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.65) !important;
         text-align: center !important;
         margin-bottom: 24px !important;
-        box-shadow: 0 20px 38px rgba(15, 23, 42, 0.16), inset 0 2px 6px rgba(255, 255, 255, 0.9) !important;
+        box-shadow: 0 20px 40px rgba(76, 29, 149, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.9) !important;
         transform: perspective(900px) rotateX(3deg);
         transition: transform 0.22s ease, box-shadow 0.22s ease !important;
     }
     .banner:hover {
         transform: perspective(900px) rotateX(0deg) translateY(-4px) !important;
-        box-shadow: 0 26px 46px rgba(15, 23, 42, 0.22) !important;
+        box-shadow: 0 26px 48px rgba(76, 29, 149, 0.24) !important;
     }
 
-    /* 3D Dataframes & Chat Messages */
+    /* Purple Glass Dataframes & Chat Messages */
     div[data-testid="stDataFrame"],
     div[data-testid="stChatMessage"] {
-        background: linear-gradient(160deg, #ffffff 0%, #f8fafc 100%) !important;
-        border-radius: 18px !important;
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.76) 0%, rgba(245, 243, 255, 0.72) 100%) !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
+        border-radius: 20px !important;
         padding: 12px !important;
-        border: 1px solid rgba(15, 23, 42, 0.08) !important;
-        border-bottom: 5px solid #cbd5e1 !important;
-        box-shadow: 0 14px 26px rgba(15, 23, 42, 0.1) !important;
+        border: 1px solid rgba(255, 255, 255, 0.75) !important;
+        border-bottom: 5px solid rgba(139, 92, 246, 0.35) !important;
+        box-shadow: 0 14px 28px rgba(88, 28, 135, 0.12) !important;
     }
 
-    h1, h2, h3, p, label, span { color: #000000 !important; font-weight: bold !important; }
-    .banner .b-label { color: #0066cc !important; font-size: 20px !important; letter-spacing: 0.5px; }
+    h1, h2, h3, p, label, span { color: #1a0b2e !important; font-weight: bold !important; }
+    .banner .b-label { color: #6d28d9 !important; font-size: 20px !important; letter-spacing: 0.5px; }
     .banner .b-value {
-        color: #0f172a !important;
+        color: #1e1035 !important;
         font-size: 44px !important;
-        text-shadow: 0 3px 0 rgba(0, 102, 204, 0.14), 0 8px 16px rgba(15, 23, 42, 0.12);
+        text-shadow: 0 3px 0 rgba(124, 58, 237, 0.18), 0 8px 16px rgba(76, 29, 149, 0.14);
     }
     </style>
 """, unsafe_allow_html=True)
@@ -723,8 +734,8 @@ else:
                 color_discrete_sequence=["#28a745", "#dc3545"],
             )
             fig.update_layout(
-                paper_bgcolor="rgba(255,255,255,0.92)",
-                plot_bgcolor="rgba(248,250,252,0.9)",
+                paper_bgcolor="rgba(255,255,255,0.82)",
+                plot_bgcolor="rgba(245,243,255,0.75)",
             )
             st.plotly_chart(fig, use_container_width=True)
 
