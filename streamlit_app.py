@@ -43,18 +43,85 @@ VISION_MODELS = [
 ]
 VISION_MODELS = [m for m in VISION_MODELS if m]
 
-# --- STYLING ---
+# --- 3D & MODERN STYLING ---
 st.markdown("""
     <style>
-    .stApp { background: #f4f6f9; color: #000000; }
-    [data-testid="stSidebar"] { background: #e0e0e0 !important; }
-    .stButton>button { background-color: #007BFF; color: #ffffff !important; border-radius: 10px; font-weight: bold; }
-    .stDownloadButton>button { background-color: #28a745; color: #ffffff !important; border-radius: 10px; font-weight: bold; }
-    .banner { background: #ffffff; padding: 25px; border-radius: 15px; border-left: 10px solid #007BFF; text-align: center; margin-bottom: 20px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+    .stApp {
+        background: radial-gradient(circle at top left, #eef4ff 0%, #f4f6f9 48%, #e8eef7 100%);
+        color: #0f172a;
+    }
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #dde4ee 0%, #cbd5e1 100%) !important;
+        border-right: 1px solid rgba(15, 23, 42, 0.08);
+    }
+    .stButton>button {
+        background: linear-gradient(145deg, #1d8bff, #0062cc) !important;
+        color: #ffffff !important;
+        border: none !important;
+        border-radius: 12px !important;
+        font-weight: bold !important;
+        box-shadow: 0 5px 0 #004999, 0 10px 18px rgba(0, 123, 255, 0.28) !important;
+        transition: transform 0.14s ease, box-shadow 0.14s ease !important;
+    }
+    .stButton>button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 7px 0 #004999, 0 14px 22px rgba(0, 123, 255, 0.34) !important;
+    }
+    .stButton>button:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 #004999, 0 5px 10px rgba(0, 123, 255, 0.22) !important;
+    }
+    .stDownloadButton>button {
+        background: linear-gradient(145deg, #34c759, #1f8f3a) !important;
+        color: #ffffff !important;
+        border: none !important;
+        border-radius: 12px !important;
+        font-weight: bold !important;
+        box-shadow: 0 5px 0 #16682a, 0 10px 18px rgba(40, 167, 69, 0.25) !important;
+        transition: transform 0.14s ease, box-shadow 0.14s ease !important;
+    }
+    .stDownloadButton>button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 7px 0 #16682a, 0 14px 22px rgba(40, 167, 69, 0.32) !important;
+    }
+    .stDownloadButton>button:active {
+        transform: translateY(3px);
+        box-shadow: 0 2px 0 #16682a, 0 5px 10px rgba(40, 167, 69, 0.2) !important;
+    }
+    [data-testid="stMetric"] {
+        background: linear-gradient(160deg, #ffffff 0%, #f8fafc 100%) !important;
+        padding: 16px 18px !important;
+        border-radius: 16px !important;
+        border: 1px solid rgba(15, 23, 42, 0.07) !important;
+        box-shadow: 0 6px 0 #dce3ec, 0 12px 24px rgba(15, 23, 42, 0.08) !important;
+    }
+    .banner {
+        background: linear-gradient(145deg, #ffffff 0%, #f1f6ff 100%);
+        padding: 28px 24px;
+        border-radius: 20px;
+        border-left: 10px solid #007BFF;
+        border-bottom: 5px solid #cbd5e1;
+        text-align: center;
+        margin-bottom: 22px;
+        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+        transform: translateY(0px);
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .banner:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 18px 34px rgba(15, 23, 42, 0.16);
+    }
     h1, h2, h3, p, label, span { color: #000000 !important; font-weight: bold !important; }
-    [data-testid="stChatMessage"] { background-color: #ffffff !important; border-radius: 10px; padding: 15px; border: 1px solid #ccc; color: #000; }
-    .banner .b-label { color: #007BFF !important; font-size: 20px; }
-    .banner .b-value { color: #000000 !important; font-size: 40px; }
+    [data-testid="stChatMessage"] {
+        background: linear-gradient(160deg, #ffffff 0%, #f9fbff 100%) !important;
+        border-radius: 16px;
+        padding: 15px;
+        border: 1px solid rgba(15, 23, 42, 0.1);
+        box-shadow: 0 5px 0 #e2e8f0, 0 10px 20px rgba(15, 23, 42, 0.06);
+        color: #000;
+    }
+    .banner .b-label { color: #007BFF !important; font-size: 20px; letter-spacing: 0.4px; }
+    .banner .b-value { color: #000000 !important; font-size: 42px; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.06); }
     </style>
 """, unsafe_allow_html=True)
 
@@ -337,21 +404,26 @@ def generate_pdf(df, title, columns):
     pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
     pdf.cell(190, 10, txt=title, ln=True, align="C")
     pdf.ln(8)
-    pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
-
-    col_width = 190 / len(columns)
-    for col in columns:
-        pdf.cell(col_width, 10, txt=str(col), border=1, align="C")
-    pdf.ln()
     pdf.set_font("UFont" if has_unicode else "Helvetica", size=9)
+
+    width_map = {"Date": 34, "Shop": 24, "Item": 72, "Debit": 30, "Credit": 30}
+    col_widths = [width_map.get(col, 190 / len(columns)) for col in columns]
+
+    for col, w in zip(columns, col_widths):
+        pdf.cell(w, 10, txt=str(col), border=1, align="C")
+    pdf.ln()
+    pdf.set_font("UFont" if has_unicode else "Helvetica", size=8.5)
 
     def _safe(v):
         s = str(v)
         return s if has_unicode else s.encode("ascii", "ignore").decode("ascii")
 
     for _, row in df.iterrows():
-        for col in columns:
-            pdf.cell(col_width, 10, txt=_safe(row[col]), border=1)
+        for col, w in zip(columns, col_widths):
+            txt = _safe(row[col])
+            if col == "Item" and len(txt) > 38:
+                txt = txt[:35] + "..."
+            pdf.cell(w, 9, txt=txt, border=1)
         pdf.ln()
     return bytes(pdf.output())
 
@@ -602,6 +674,39 @@ else:
                 color_discrete_sequence=["#28a745", "#dc3545"],
             )
             st.plotly_chart(fig, use_container_width=True)
+
+            st.markdown("---")
+            st.subheader("⚡ Quick Separate Shop Downloads (Shop 1 & Shop 2)")
+            q1, q2 = st.columns(2)
+            for idx, s_label in enumerate(["Shop 1", "Shop 2"]):
+                s_sub = df_fin[df_fin["Shop"].astype(str).str.strip().str.lower() == s_label.lower()].copy()
+                safe_s = re.sub(r"[^A-Za-z0-9_-]+", "_", s_label).strip("_")
+                target_col = q1 if idx == 0 else q2
+                with target_col:
+                    st.markdown(f"**🏪 {s_label}** (Entries: {len(s_sub)})")
+                    b_col1, b_col2 = st.columns(2)
+                    with b_col1:
+                        st.download_button(
+                            label=f"📄 {s_label} CSV",
+                            data=s_sub.to_csv(index=False).encode("utf-8-sig"),
+                            file_name=f"{safe_s}_Sheet_{datetime.now().strftime('%Y%m%d')}.csv",
+                            mime="text/csv",
+                            key=f"quick_csv_{safe_s}",
+                            use_container_width=True,
+                        )
+                    with b_col2:
+                        st.download_button(
+                            label=f"📑 {s_label} PDF",
+                            data=generate_pdf(
+                                s_sub,
+                                f"Shop Finance Report: {s_label}",
+                                ["Date", "Shop", "Item", "Debit", "Credit"],
+                            ),
+                            file_name=f"{safe_s}_Report_{datetime.now().strftime('%Y%m%d')}.pdf",
+                            mime="application/pdf",
+                            key=f"quick_pdf_{safe_s}",
+                            use_container_width=True,
+                        )
 
             st.markdown("---")
             st.subheader("📥 Download Shop-wise Sheet (CSV / Excel / PDF)")
@@ -963,10 +1068,22 @@ else:
             with st.spinner("AI ആലോചിക്കുന്നു..."):
                 try:
                     client = Groq(api_key=GROQ_API_KEY)
+                    today_str = datetime.now().strftime("%Y-%m-%d")
+                    yesterday_str = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+                    recent_records = (
+                        df_fin.tail(80).to_dict(orient="records")
+                        if not df_fin.empty
+                        else []
+                    )
+
                     system_instruction = (
-                        f"നീ ഒരു ബിസിനസ്സ് മാനേജർ AI ആണ്. നിലവിലെ ബാലൻസ്: ₹{bal:,.2f} "
-                        f"(Total Credit: ₹{t_in:,.2f}, Total Debit: ₹{t_out:,.2f}). "
-                        "ഫിനാൻസിന് add_finance-ഉം സ്റ്റോക്കിന് add_stock-ഉം ഉപയോഗിക്കുക. മലയാളത്തിൽ മറുപടി നൽകുക."
+                        f"നീ PAICHI BUSINESS-ന്റെ ഒരു സ്മാർട്ട് ബിസിനസ്സ് മാനേജർ AI ആണ്. "
+                        f"ഇന്നത്തെ തീയതി: {today_str}, ഇന്നലത്തെ തീയതി: {yesterday_str}. "
+                        f"മൊത്തം ബാലൻസ്: ₹{bal:,.2f} (Total Credit: ₹{t_in:,.2f}, Total Debit: ₹{t_out:,.2f}). "
+                        f"ഷീറ്റിലെ ഇടപാടുകൾ (Date, Shop, Item, Debit, Credit): {json.dumps(recent_records, ensure_ascii=False)}. "
+                        "ഉപയോക്താവ് ഇന്നലത്തെ, ഇന്നത്തെ, അല്ലെങ്കിൽ ഏതെങ്കിലും തീയതിയിലെയും ഷോപ്പിലെയും ബാലൻസോ കണക്കുകളോ ചോദിച്ചാൽ "
+                        "മുകളിലെ ഷീറ്റ് ഡാറ്റയിലെ Date, Shop, Credit, Debit എന്നിവ നോക്കി കൃത്യമായി കണക്കാക്കി മലയാളത്തിൽ ഉത്തരം നൽകുക. "
+                        "പുതിയ എൻട്രി ചേർക്കാൻ add_finance, add_stock ടൂളുകൾ ഉപയോഗിക്കുക."
                     )
                     messages_for_api = [{"role": "system", "content": system_instruction}] + [
                         {"role": m["role"], "content": m["content"]} for m in st.session_state.messages[-5:]
