@@ -562,6 +562,7 @@ else:
         "📅 Calendar",
         "🤖 AI Agent",
         "🎥 CCTV AI Vision",
+        "📄 Smart Parser",
     ]
     page = st.sidebar.radio("Menu", menu)
 
@@ -1076,3 +1077,59 @@ else:
                     with st.spinner("AI ഉപദേശം തയ്യാറാക്കുന്നു..."):
                         advice = get_ai_business_advice(st.session_state["last_vision_report"])
                         st.info(advice)
+
+    # --- 10. SMART PARSER ---
+    elif page == "📄 Smart Parser":
+        st.title("📄 Smart Document & Complaint Parser")
+        st.write("ഒരു രേഖയുടെയോ പരാതിയുടെയോ ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യുക. AI അതിൽ നിന്ന് പ്രധാന വിവരങ്ങൾ വേർതിരിച്ചെടുക്കും.")
+
+        if not GROQ_API_KEY:
+            st.error("Groq API Key ലഭ്യമല്ല!")
+        else:
+            uploaded_doc = st.file_uploader("Upload Document/Complaint Image", type=["jpg", "jpeg", "png"])
+            
+            if uploaded_doc is not None:
+                st.image(uploaded_doc, caption="Uploaded Document", use_container_width=True)
+                
+                if st.button("🧠 Extract Information"):
+                    with st.spinner("AI വിവരങ്ങൾ വേർതിരിക്കുന്നു..."):
+                        try:
+                            img_bytes = uploaded_doc.getvalue()
+                            b64_img = base64.b64encode(img_bytes).decode('utf-8')
+                            
+                            prompt = """
+                            Analyze this document/complaint image. Extract the following information and return ONLY a valid JSON object:
+                            {
+                                "Name": "Customer/Person Name (if any)",
+                                "Amount": "Total Amount (number only, if any)",
+                                "Date": "Date mentioned (YYYY-MM-DD format, if any)",
+                                "Category": "Type of issue (e.g., Complaint, Receipt, Note, etc.)",
+                                "Summary": "A short 1-sentence summary of the content in Malayalam."
+                            }
+                            If a field is not found, put null.
+                            """
+                            
+                            client = Groq(api_key=GROQ_API_KEY)
+                            response = _call_groq_vision_with_fallback(
+                                client,
+                                [
+                                    {"type": "text", "text": prompt},
+                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}}
+                                ],
+                                max_tokens=300,
+                                temperature=0.1
+                            )
+                            
+                            raw_out = response.choices[0].message.content.strip()
+                            json_match = re.search(r"\{.*\}", raw_out, re.DOTALL)
+                            
+                            if json_match:
+                                data = json.loads(json_match.group(0))
+                                
+                                st.success("✅ Information Extracted Successfully!")
+                                st.json(data)
+                            else:
+                                st.error("AI could not extract JSON data. Please try again.")
+                                
+                        except Exception as e:
+                            st.error(f"Error: {str(e)}")
