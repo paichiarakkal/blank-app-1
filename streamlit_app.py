@@ -1087,16 +1087,16 @@ else:
             st.error("Groq API Key ലഭ്യമല്ല!")
         else:
             uploaded_doc = st.file_uploader("Upload Document/Complaint Image", type=["jpg", "jpeg", "png"])
-            
+
             if uploaded_doc is not None:
                 st.image(uploaded_doc, caption="Uploaded Document", use_container_width=True)
-                
+
                 if st.button("🧠 Extract Information"):
                     with st.spinner("AI വിവരങ്ങൾ വേർതിരിക്കുന്നു..."):
                         try:
                             img_bytes = uploaded_doc.getvalue()
-                            b64_img = base64.b64encode(img_bytes).decode('utf-8')
-                            
+                            b64_img = base64.b64encode(img_bytes).decode("utf-8")
+
                             prompt = """
                             Analyze this document/complaint image. Extract the following information and return ONLY a valid JSON object:
                             {
@@ -1108,28 +1108,28 @@ else:
                             }
                             If a field is not found, put null.
                             """
-                            
+
                             client = Groq(api_key=GROQ_API_KEY)
                             response = _call_groq_vision_with_fallback(
                                 client,
                                 [
                                     {"type": "text", "text": prompt},
-                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}}
+                                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
                                 ],
                                 max_tokens=300,
-                                temperature=0.1
+                                temperature=0.1,
                             )
-                            
+
                             raw_out = response.choices[0].message.content.strip()
                             json_match = re.search(r"\{.*\}", raw_out, re.DOTALL)
-                            
+
                             if json_match:
                                 data = json.loads(json_match.group(0))
-                                
+
                                 st.success("✅ Information Extracted Successfully!")
                                 st.json(data)
                             else:
                                 st.error("AI could not extract JSON data. Please try again.")
-                                
+
                         except Exception as e:
                             st.error(f"Error: {str(e)}")
