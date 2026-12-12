@@ -44,126 +44,124 @@ VISION_MODELS = [
 ]
 VISION_MODELS = [m for m in VISION_MODELS if m]
 
-# --- PREMIUM 3D PURPLE GLASS STYLING ---
+# --- 3D PURPLE MIX GLASS STYLING ---
 st.markdown("""
     <style>
-    /* Background Gradient */
     .stApp {
-        background: radial-gradient(circle at 10% 10%, #4c1d95 0%, #1e1035 40%, #0f0518 100%) !important;
-        color: #ffffff !important;
+        background: radial-gradient(circle at 15% 15%, #e9d5ff 0%, #f3e8ff 38%, #ddd6fe 75%, #c4b5fd 100%) !important;
+        color: #1e1035 !important;
     }
-
-    /* Sidebar Glassmorphism */
     [data-testid="stSidebar"] {
-        background: rgba(30, 16, 53, 0.85) !important;
+        background: linear-gradient(180deg, rgba(168, 85, 247, 0.35) 0%, rgba(109, 40, 217, 0.45) 100%) !important;
         backdrop-filter: blur(16px) !important;
-        border-right: 1px solid rgba(255, 255, 255, 0.1) !important;
+        -webkit-backdrop-filter: blur(16px) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.45) !important;
+        box-shadow: 8px 0 28px rgba(76, 29, 149, 0.18) !important;
     }
 
     /* 3D Glossy Purple Buttons */
-    div.stButton > button {
+    div.stButton > button,
+    div.stButton > button:focus {
         background: linear-gradient(180deg, #a855f7 0%, #6d28d9 100%) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.4) !important;
-        border-radius: 12px !important;
+        border: 1px solid rgba(255, 255, 255, 0.45) !important;
+        border-radius: 14px !important;
+        padding: 10px 18px !important;
         font-weight: 800 !important;
-        box-shadow: 0 5px 0 #4c1d95, 0 10px 20px rgba(109, 40, 217, 0.4) !important;
-        transition: all 0.15s ease !important;
+        box-shadow: 0 6px 0 #4c1d95, 0 14px 24px rgba(109, 40, 217, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+        transform: translateY(0px);
+        transition: all 0.14s ease !important;
     }
     div.stButton > button:hover {
-        transform: translateY(-2px) !important;
-        box-shadow: 0 7px 0 #4c1d95, 0 14px 24px rgba(109, 40, 217, 0.6) !important;
+        transform: translateY(-3px) scale(1.01) !important;
+        box-shadow: 0 9px 0 #4c1d95, 0 18px 30px rgba(109, 40, 217, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
     }
     div.stButton > button:active {
-        transform: translateY(3px) !important;
-        box-shadow: 0 2px 0 #4c1d95 !important;
+        transform: translateY(4px) !important;
+        box-shadow: 0 2px 0 #4c1d95, 0 6px 12px rgba(109, 40, 217, 0.25) !important;
     }
 
-    /* Download Buttons Text Color Fix */
-    div.stDownloadButton > button {
+    /* 3D Violet-Purple Download Buttons */
+    div.stDownloadButton > button,
+    div.stDownloadButton > button:focus {
         background: linear-gradient(180deg, #c084fc 0%, #7e22ce 100%) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.4) !important;
-        border-radius: 12px !important;
+        border: 1px solid rgba(255, 255, 255, 0.45) !important;
+        border-radius: 14px !important;
+        padding: 10px 18px !important;
         font-weight: 800 !important;
-        box-shadow: 0 5px 0 #581c87, 0 10px 20px rgba(126, 34, 206, 0.4) !important;
+        box-shadow: 0 6px 0 #581c87, 0 14px 24px rgba(126, 34, 206, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+        transform: translateY(0px);
+        transition: all 0.14s ease !important;
     }
-    div.stDownloadButton > button p {
-        color: #ffffff !important;
+    div.stDownloadButton > button:hover {
+        transform: translateY(-3px) scale(1.01) !important;
+        box-shadow: 0 9px 0 #581c87, 0 18px 30px rgba(126, 34, 206, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.65) !important;
     }
-
-    /* File Uploader Text Color Fix */
-    [data-testid="stFileUploader"] section button {
-        color: #000000 !important;
-        background-color: #ffffff !important;
-        border: 1px solid #a855f7 !important;
-    }
-    [data-testid="stFileUploader"] section div {
-        color: #000000 !important;
+    div.stDownloadButton > button:active {
+        transform: translateY(4px) !important;
+        box-shadow: 0 2px 0 #581c87, 0 6px 12px rgba(126, 34, 206, 0.25) !important;
     }
 
-    /* Neon Glass Metric Cards */
+    /* Purple Glass 3D Metric Cards */
     div[data-testid="stMetric"] {
-        background: linear-gradient(145deg, rgba(76, 29, 149, 0.8) 0%, rgba(30, 16, 53, 0.9) 100%) !important;
-        backdrop-filter: blur(12px) !important;
-        padding: 20px !important;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(237, 233, 254, 0.65) 100%) !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
+        padding: 18px 20px !important;
         border-radius: 20px !important;
-        border: 1px solid rgba(168, 85, 247, 0.4) !important;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.2) !important;
-        transform: perspective(1000px) rotateX(2deg);
-        transition: all 0.3s ease !important;
+        border: 1px solid rgba(255, 255, 255, 0.75) !important;
+        border-bottom: 5px solid rgba(139, 92, 246, 0.45) !important;
+        box-shadow: 0 14px 28px rgba(88, 28, 135, 0.14), inset 0 2px 2px rgba(255, 255, 255, 0.85) !important;
+        transform: perspective(800px) rotateX(2deg);
+        transition: transform 0.2s ease, box-shadow 0.2s ease !important;
     }
     div[data-testid="stMetric"]:hover {
-        transform: perspective(1000px) rotateX(0deg) translateY(-5px) !important;
-        box-shadow: 0 15px 40px rgba(168, 85, 247, 0.3) !important;
-    }
-    div[data-testid="stMetric"] label, div[data-testid="stMetric"] div {
-        color: #ffffff !important; 
+        transform: perspective(800px) rotateX(0deg) translateY(-4px) !important;
+        box-shadow: 0 20px 36px rgba(88, 28, 135, 0.22) !important;
     }
 
-    /* Glowing Hero Banner */
+    /* Purple Glass 3D Hero Banner */
     .banner {
-        background: linear-gradient(135deg, rgba(109, 40, 217, 0.6) 0%, rgba(30, 16, 53, 0.9) 100%) !important;
-        backdrop-filter: blur(20px) !important;
-        padding: 35px !important;
+        background: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(221, 214, 254, 0.72) 55%, rgba(243, 232, 255, 0.78) 100%) !important;
+        backdrop-filter: blur(18px) !important;
+        -webkit-backdrop-filter: blur(18px) !important;
+        padding: 30px 26px !important;
         border-radius: 24px !important;
-        border: 1px solid rgba(168, 85, 247, 0.5) !important;
-        border-left: 8px solid #c084fc !important;
+        border-left: 12px solid #7c3aed !important;
+        border-bottom: 7px solid rgba(109, 40, 217, 0.45) !important;
+        border-top: 2px solid rgba(255, 255, 255, 0.9) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.65) !important;
         text-align: center !important;
-        margin-bottom: 25px !important;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), inset 0 2px 2px rgba(255, 255, 255, 0.2) !important;
-        position: relative;
-        overflow: hidden;
+        margin-bottom: 24px !important;
+        box-shadow: 0 20px 40px rgba(76, 29, 149, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.9) !important;
+        transform: perspective(900px) rotateX(3deg);
+        transition: transform 0.22s ease, box-shadow 0.22s ease !important;
     }
-    .banner::before {
-        content: '';
-        position: absolute;
-        top: -50%; left: -50%; width: 200%; height: 200%;
-        background: radial-gradient(circle, rgba(192, 132, 252, 0.15) 0%, transparent 60%);
-        animation: pulse 4s infinite;
-    }
-    @keyframes pulse {
-        0% { transform: scale(1); opacity: 0.5; }
-        50% { transform: scale(1.1); opacity: 0.8; }
-        100% { transform: scale(1); opacity: 0.5; }
-    }
-    .banner .b-label {
-        color: #e9d5ff !important;
-        font-size: 22px !important;
-        letter-spacing: 2px;
-        text-transform: uppercase;
-    }
-    .banner .b-value {
-        color: #ffffff !important;
-        font-size: 55px !important;
-        font-weight: 900 !important;
-        text-shadow: 0 0 20px rgba(192, 132, 252, 0.6), 0 5px 10px rgba(0,0,0,0.5);
+    .banner:hover {
+        transform: perspective(900px) rotateX(0deg) translateY(-4px) !important;
+        box-shadow: 0 26px 48px rgba(76, 29, 149, 0.24) !important;
     }
 
-    /* Text Styles */
-    h1, h2, h3, p, label, span { 
-        color: #ffffff !important; 
-        font-weight: bold !important; 
+    /* Purple Glass Dataframes & Chat Messages */
+    div[data-testid="stDataFrame"],
+    div[data-testid="stChatMessage"] {
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.76) 0%, rgba(245, 243, 255, 0.72) 100%) !important;
+        backdrop-filter: blur(14px) !important;
+        -webkit-backdrop-filter: blur(14px) !important;
+        border-radius: 20px !important;
+        padding: 12px !important;
+        border: 1px solid rgba(255, 255, 255, 0.75) !important;
+        border-bottom: 5px solid rgba(139, 92, 246, 0.35) !important;
+        box-shadow: 0 14px 28px rgba(88, 28, 135, 0.12) !important;
+    }
+
+    h1, h2, h3, p, label, span { color: #1a0b2e !important; font-weight: bold !important; }
+    .banner .b-label { color: #6d28d9 !important; font-size: 20px !important; letter-spacing: 0.5px; }
+    .banner .b-value {
+        color: #1e1035 !important;
+        font-size: 44px !important;
+        text-shadow: 0 3px 0 rgba(124, 58, 237, 0.18), 0 8px 16px rgba(76, 29, 149, 0.14);
     }
     </style>
 """, unsafe_allow_html=True)
@@ -616,10 +614,16 @@ def analyze_images_with_groq(images_bytes_list):
     try:
         client = Groq(api_key=GROQ_API_KEY)
         prompt_text = (
-            "Analyze these shop CCTV frames. You are a smart business AI. "
-            "1. FOOTFALL: Count how many people are visible, where they are, and what they are doing. "
-            "2. STOCK/ITEMS: Identify any visible products, items, or stock on shelves. "
-            "3. REPORT: Provide a short business activity report covering both people and stock."
+            "Analyze these shop/kitchen CCTV frames as a smart business & hygiene compliance AI. "
+            "Provide a clear, structured report covering these 4 points:\n"
+            "1. FOOTFALL & STAFF COUNT: Count how many customers and staff members are visible and what they are doing.\n"
+            "2. HYGIENE & UNIFORM CHECK: Check every visible staff member for:\n"
+            "   - Wearing a face mask properly\n"
+            "   - Wearing clean uniform / apron\n"
+            "   - Wearing head cover / hairnet / gloves (if handling food/items)\n"
+            "   Clearly flag any violation (e.g., 'ALERT: Staff without mask/uniform') or confirm 'All clear'.\n"
+            "3. STOCK / ITEMS: Identify visible products, ingredients, or stock levels on shelves.\n"
+            "4. OVERALL SUMMARY: Give a brief status summary in English and Malayalam."
         )
         content_list = [{"type": "text", "text": prompt_text}]
         for img_bytes in images_bytes_list:
@@ -629,7 +633,7 @@ def analyze_images_with_groq(images_bytes_list):
                 "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
             })
 
-        completion = _call_groq_vision_with_fallback(client, content_list, max_tokens=800, temperature=0.2)
+        completion = _call_groq_vision_with_fallback(client, content_list, max_tokens=900, temperature=0.1)
         return True, completion.choices[0].message.content
     except Exception as e:
         return False, f"Vision Analysis Error: {str(e)}"
@@ -640,7 +644,10 @@ def get_ai_business_advice(report_text):
         return "API Key missing."
     try:
         client = Groq(api_key=GROQ_API_KEY)
-        prompt = f"Based on this CCTV report, give 3 short business improvement tips in Malayalam:\n{report_text}"
+        prompt = (
+            "Based on this CCTV report (including footfall, stock, and staff mask/uniform compliance), "
+            f"give 3 short, actionable business & hygiene tips in Malayalam:\n{report_text}"
+        )
         resp = client.chat.completions.create(
             model=AGENT_MODEL,
             messages=[{"role": "user", "content": prompt}],
@@ -736,9 +743,8 @@ else:
                 color_discrete_sequence=["#28a745", "#dc3545"],
             )
             fig.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                font=dict(color="#ffffff")
+                paper_bgcolor="rgba(255,255,255,0.82)",
+                plot_bgcolor="rgba(245,243,255,0.75)",
             )
             st.plotly_chart(fig, use_container_width=True)
 
@@ -1202,8 +1208,8 @@ else:
 
     # --- 9. CCTV AI VISION ---
     elif page == "🎥 CCTV AI Vision":
-        st.title("🎥 CCTV AI Vision & Footfall Monitor")
-        st.write("കടയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും സ്റ്റോക്കും വിശകലനം ചെയ്യാം.")
+        st.title("🎥 CCTV AI Vision, Hygiene & Footfall Monitor")
+        st.write("കടയിലെ/അടുക്കളയിലെ ഫോട്ടോയോ വീഡിയോയോ അപ്‌ലോഡ് ചെയ്ത് ഫൂട്ട്ഫാളും, സ്റ്റാഫ് മാസ്ക്/യൂണിഫോമും, സ്റ്റോക്കും പരിശോധിക്കാം.")
 
         if not GROQ_API_KEY:
             st.error("Groq API Key ലഭ്യമല്ല!")
@@ -1212,13 +1218,13 @@ else:
         images_to_analyze = []
 
         with tab_img:
-            img_file = st.file_uploader("Upload Shop Photo", type=["jpg", "jpeg", "png"])
+            img_file = st.file_uploader("Upload Shop / Kitchen Photo", type=["jpg", "jpeg", "png"])
             if img_file:
                 st.image(img_file, caption="Uploaded Snapshot", use_container_width=True)
                 images_to_analyze = [img_file.getvalue()]
 
         with tab_vid:
-            vid_file = st.file_uploader("Upload Shop Video", type=["mp4", "avi", "mov"])
+            vid_file = st.file_uploader("Upload Shop / Kitchen Video", type=["mp4", "avi", "mov"])
             if vid_file:
                 st.video(vid_file)
                 with st.spinner("വീഡിയോയിൽ നിന്ന് ഫ്രെയിമുകൾ എടുക്കുന്നു..."):
