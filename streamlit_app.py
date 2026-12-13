@@ -1322,4 +1322,4 @@ else:
                                 st.error("AI could not extract JSON data. Please try again.")
 
                         except Exception as e:
-                            st.error(f"Error: {str(e)}")
+                            st.error(f"Error: {str(e)}") 
