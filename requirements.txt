@@ -15,7 +15,7 @@ groq
 plotly
 streamlit-mic-recorder
 streamlit-autorefresh
-fpdf
+fpdf2
 streamlit-calendar
 twilio
 yfinance 
