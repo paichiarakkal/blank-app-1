@@ -8,6 +8,7 @@ import plotly.express as px
 from fpdf import FPDF
 import json
 import base64
+import html
 import os
 import io
 import re
@@ -664,14 +665,17 @@ def get_ai_business_advice(report_text):
         client = Groq(api_key=GROQ_API_KEY)
         prompt = (
             "Based on this CCTV report (including footfall, stock, and staff mask/uniform compliance), "
-            f"give 3 short, actionable business & hygiene tips in Malayalam:\n{report_text}"
+            "give 3 short, actionable business & hygiene tips in Malayalam. "
+            "Do NOT use ** bold markers or cut sentences short.\n"
+            f"{report_text}"
         )
         resp = client.chat.completions.create(
             model=AGENT_MODEL,
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=300,
+            max_tokens=650,
         )
-        return resp.choices[0].message.content
+        txt = (resp.choices[0].message.content or "").strip()
+        return txt.replace("**", "")
     except Exception as e:
         return f"Advice Error: {str(e)}"
 
@@ -1338,6 +1342,7 @@ else:
                     if ok:
                         st.success(analysis_result)
                         st.session_state["last_vision_report"] = analysis_result
+                        st.session_state.pop("last_vision_advice", None)
                     else:
                         st.error(analysis_result)
 
@@ -1355,8 +1360,27 @@ else:
             with c2:
                 if st.button("🧠 Get AI Business Advice"):
                     with st.spinner("AI ഉപദേശം തയ്യാറാക്കുന്നു..."):
-                        advice = get_ai_business_advice(st.session_state["last_vision_report"])
-                        st.info(advice)
+                        st.session_state["last_vision_advice"] = get_ai_business_advice(
+                            st.session_state["last_vision_report"]
+                        )
+
+            if "last_vision_advice" in st.session_state:
+                st.markdown(
+                    f"""
+                    <div style="
+                        background: rgba(245, 243, 255, 0.92);
+                        border-left: 6px solid #7c3aed;
+                        border-radius: 16px;
+                        padding: 18px 20px;
+                        margin-top: 14px;
+                        white-space: pre-wrap;
+                        word-break: break-word;
+                        line-height: 1.65;
+                        color: #1a0b2e;
+                    ">{html.escape(st.session_state["last_vision_advice"])}</div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
     # --- 10. SMART PARSER ---
     elif page == "📄 Smart Parser":
@@ -1396,7 +1420,7 @@ else:
                                     {"type": "text", "text": prompt},
                                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
                                 ],
-                                max_tokens=900,
+                                max_tokens=300,
                                 temperature=0.1,
                             )
 
