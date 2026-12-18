@@ -172,6 +172,8 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 if "scanned_bill_df" not in st.session_state:
     st.session_state.scanned_bill_df = None
+if "pending_agent_actions" not in st.session_state:
+    st.session_state.pending_agent_actions = []
 
 
 def flash_success(msg):
@@ -432,6 +434,16 @@ def extract_bill_items_from_image(image_bytes: bytes, default_shop: str = "Shop 
         return [], f"Bill Scan Error: {str(e)}"
 
 
+# --- SAFE PDF OUTPUT HELPER ---
+def _safe_pdf_bytes(pdf: FPDF) -> bytes:
+    out = pdf.output()
+    if isinstance(out, (bytes, bytearray)):
+        return bytes(out)
+    if isinstance(out, str):
+        return out.encode("latin-1", errors="replace")
+    return str(out).encode("utf-8", errors="replace")
+
+
 # --- EXPORT & CALENDAR HELPERS ---
 def _find_unicode_font():
     candidates = [
@@ -448,6 +460,7 @@ def _find_unicode_font():
 def generate_pdf(df, title, columns):
     pdf = FPDF()
     pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
     font_path = _find_unicode_font()
     has_unicode = False
     if font_path:
@@ -481,7 +494,7 @@ def generate_pdf(df, title, columns):
                 txt = txt[:35] + "..."
             pdf.cell(w, 9, txt=txt, border=1)
         pdf.ln()
-    return bytes(pdf.output())
+    return _safe_pdf_bytes(pdf)
 
 
 def generate_excel_bytes(df: pd.DataFrame, sheet_name: str = "Sheet1") -> bytes:
@@ -494,6 +507,8 @@ def generate_excel_bytes(df: pd.DataFrame, sheet_name: str = "Sheet1") -> bytes:
 def generate_vision_pdf(report_text):
     pdf = FPDF()
     pdf.add_page()
+    pdf.set_auto_page_break(auto=True, margin=15)
+
     font_path = _find_unicode_font()
     has_unicode = False
     if font_path:
@@ -501,22 +516,25 @@ def generate_vision_pdf(report_text):
             pdf.add_font("UFont", "", font_path)
             has_unicode = True
         except Exception:
-            pass
+            has_unicode = False
 
     pdf.set_font("UFont" if has_unicode else "Helvetica", size=14)
-    pdf.cell(190, 10, txt="CCTV AI Vision Report", ln=True, align="C")
-    pdf.ln(10)
+    pdf.cell(0, 10, txt="CCTV AI Vision Report", ln=True, align="C")
+    pdf.ln(8)
     pdf.set_font("UFont" if has_unicode else "Helvetica", size=10)
 
+    text_val = str(report_text or "")
+    if not has_unicode:
+        text_val = text_val.encode("ascii", "ignore").decode("ascii")
+
     try:
-        if has_unicode:
-            pdf.multi_cell(0, 10, txt=report_text)
-        else:
-            safe_text = report_text.encode("ascii", "ignore").decode("ascii")
-            pdf.multi_cell(0, 10, txt=safe_text)
+        pdf.multi_cell(0, 8, txt=text_val)
     except Exception:
-        pdf.multi_cell(0, 10, txt="Error generating PDF content.")
-    return bytes(pdf.output())
+        safe_fallback = text_val.encode("latin-1", "replace").decode("latin-1")
+        pdf.set_font("Helvetica", size=10)
+        pdf.multi_cell(0, 8, txt=safe_fallback)
+
+    return _safe_pdf_bytes(pdf)
 
 
 def build_ics_content(title: str, event_date, message: str = "") -> str:
@@ -709,6 +727,7 @@ else:
         st.session_state.auth = False
         st.session_state.user = ""
         st.session_state.messages = []
+        st.session_state.pending_agent_actions = []
         st.query_params.clear()
         st.rerun()
 
@@ -1124,15 +1143,61 @@ else:
                     else:
                         st.info("ഈ തീയതിയിൽ എൻട്രികളൊന്നുമില്ല.")
 
-    # --- 8. AI AGENT ---
+    # --- 8. AI AGENT (WITH CONFIRMATION / PREVIEW) ---
     elif page == "🤖 AI Agent":
         st.title("🤖 PAICHI Business AI Agent")
+        show_flash()
         if not GROQ_API_KEY:
             st.error("Groq API Key ലഭ്യമല്ല!")
 
         for message in st.session_state.messages:
             with st.chat_message(message["role"]):
                 st.markdown(message["content"])
+
+        if st.session_state.pending_agent_actions:
+            st.markdown("---")
+            st.warning("⚠️ **Confirm Before Saving to Google Sheet:** താഴെ പറയുന്ന എൻട്രികൾ ഷീറ്റിലേക്ക് സേവ് ചെയ്യണോ എന്ന് ഉറപ്പാക്കുക.")
+
+            for idx, act in enumerate(list(st.session_state.pending_agent_actions)):
+                with st.container(border=True):
+                    if act["kind"] == "finance":
+                        st.markdown(
+                            f"**💰 Finance Entry:** `{act['shop']}` | **Item:** `{act['item']}` | "
+                            f"**Amount:** `₹{act['amount']:,.2f}` | **Type:** `{act['type']}`"
+                        )
+                    elif act["kind"] == "stock":
+                        st.markdown(
+                            f"**📦 Stock Entry:** **Item:** `{act['item_name']}` | "
+                            f"**Qty:** `{act['qty']}` | **Type:** `{act['stock_type']}`"
+                        )
+
+                    b_ok, b_no = st.columns(2)
+                    if b_ok.button("✅ Confirm & Save", key=f"confirm_act_{idx}", use_container_width=True):
+                        if act["kind"] == "finance":
+                            res = execute_add_finance(act["shop"], act["item"], act["amount"], act["type"])
+                            msg = (
+                                f"✅ Confirmed & Saved: {act['shop']} - '{act['item']}' (₹{act['amount']:,.2f}, {act['type']})"
+                                if res == "Success"
+                                else "❌ Google Sheet-ലേക്ക് സേവ് ചെയ്യാൻ സാധിച്ചില്ല."
+                            )
+                        else:
+                            res = execute_add_stock(act["item_name"], act["qty"], act["stock_type"])
+                            msg = (
+                                f"✅ Confirmed & Saved Stock: {act['item_name']} ({act['qty']} - {act['stock_type']})"
+                                if res == "Success"
+                                else "❌ സ്റ്റോക്ക് സേവ് ചെയ്യാൻ സാധിച്ചില്ല."
+                            )
+
+                        st.session_state.pending_agent_actions.pop(idx)
+                        st.session_state.messages.append({"role": "assistant", "content": msg})
+                        flash_success(msg)
+                        st.rerun()
+
+                    if b_no.button("❌ Cancel", key=f"cancel_act_{idx}", use_container_width=True):
+                        st.session_state.pending_agent_actions.pop(idx)
+                        cancel_msg = "🚫 എൻട്രി ക്യാൻസൽ ചെയ്തു (ഷീറ്റിലേക്ക് സേവ് ചെയ്തിട്ടില്ല)."
+                        st.session_state.messages.append({"role": "assistant", "content": cancel_msg})
+                        st.rerun()
 
         if prompt := st.chat_input("Ask me to add finance, stock, or check balance..."):
             st.session_state.messages.append({"role": "user", "content": prompt})
@@ -1169,11 +1234,10 @@ else:
                         tool_choice="auto",
                     )
                     response_message = response.choices[0].message
-                    tool_used = False
+                    queued_any = False
 
                     if response_message.tool_calls:
-                        tool_used = True
-                        replies = []
+                        preview_lines = []
                         for tool_call in response_message.tool_calls:
                             try:
                                 args = json.loads(tool_call.function.arguments)
@@ -1181,27 +1245,53 @@ else:
                                 continue
 
                             if tool_call.function.name == "add_finance":
-                                res = execute_add_finance(args["shop"], args["item"], args["amount"], args["type"])
-                                replies.append(
-                                    f"✅ {args['shop']}-ൽ '{args['item']}' (₹{args['amount']}) എൻട്രി ഇട്ടു!"
-                                    if res == "Success"
-                                    else "❌ എൻട്രി ഇടാൻ പറ്റിയില്ല."
-                                )
+                                amt = float(args.get("amount", 0) or 0)
+                                shop_val = str(args.get("shop", "Shop 1")).strip()
+                                if shop_val not in ["Shop 1", "Shop 2"]:
+                                    shop_val = "Shop 1"
+                                type_val = "Credit" if str(args.get("type", "Debit")).strip().lower() == "credit" else "Debit"
+                                item_val = str(args.get("item", "")).strip()
+
+                                if item_val and amt > 0:
+                                    st.session_state.pending_agent_actions.append({
+                                        "kind": "finance",
+                                        "shop": shop_val,
+                                        "item": item_val,
+                                        "amount": amt,
+                                        "type": type_val,
+                                    })
+                                    queued_any = True
+                                    preview_lines.append(
+                                        f"📝 **Preview:** `{shop_val}`-ൽ **'{item_val}'** — `₹{amt:,.2f}` (`{type_val}`). "
+                                        "താഴെ **Confirm & Save** അമർത്തി ഉറപ്പാക്കുക."
+                                    )
+
                             elif tool_call.function.name == "add_stock":
-                                res = execute_add_stock(args["item_name"], args["qty"], args["stock_type"])
-                                replies.append(
-                                    f"✅ {args['item_name']} ({args['qty']} - {args['stock_type']}) അപ്ഡേറ്റ് ചെയ്തു!"
-                                    if res == "Success"
-                                    else "❌ സ്റ്റോക്ക് അപ്ഡേറ്റ് പറ്റിയില്ല."
-                                )
-                        ai_reply = "\n\n".join(replies)
+                                qty_val = float(args.get("qty", 0) or 0)
+                                item_name_val = str(args.get("item_name", "")).strip()
+                                stk_type_val = "Stock Out" if str(args.get("stock_type", "Stock In")).strip().lower() == "stock out" else "Stock In"
+
+                                if item_name_val and qty_val > 0:
+                                    st.session_state.pending_agent_actions.append({
+                                        "kind": "stock",
+                                        "item_name": item_name_val,
+                                        "qty": qty_val,
+                                        "stock_type": stk_type_val,
+                                    })
+                                    queued_any = True
+                                    preview_lines.append(
+                                        f"📝 **Preview Stock:** **'{item_name_val}'** — `{qty_val}` (`{stk_type_val}`). "
+                                        "താഴെ **Confirm & Save** അമർത്തി ഉറപ്പാക്കുക."
+                                    )
+
+                        ai_reply = "\n\n".join(preview_lines) if preview_lines else (response_message.content or "എൻട്രി വിവരങ്ങൾ പൂർണ്ണമല്ല.")
                     else:
                         ai_reply = response_message.content or ""
 
                     st.session_state.messages.append({"role": "assistant", "content": ai_reply})
                     with st.chat_message("assistant"):
                         st.markdown(ai_reply)
-                    if tool_used:
+                    if queued_any:
                         st.rerun()
                 except Exception as e:
                     st.error(f"AI Error: {str(e)}")
@@ -1322,4 +1412,4 @@ else:
                                 st.error("AI could not extract JSON data. Please try again.")
 
                         except Exception as e:
-                            st.error(f"Error: {str(e)}") 
+                            st.error(f"Error: {str(e)}")
