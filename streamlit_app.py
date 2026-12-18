@@ -1396,7 +1396,7 @@ else:
                                     {"type": "text", "text": prompt},
                                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
                                 ],
-                                max_tokens=650,
+                                max_tokens=900,
                                 temperature=0.1,
                             )
 
