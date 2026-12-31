@@ -746,14 +746,14 @@ def get_active_web_app_url() -> str:
   prof = db_get_user(st.session_state.get("user", ""))
   if prof and prof.get("sheet_url"):
     return prof["sheet_url"].strip()
-  return ""
+  return (DEFAULT_WEB_APP_URL or "").strip()
 
 
 def get_active_csv_url() -> str:
   prof = db_get_user(st.session_state.get("user", ""))
   if prof and prof.get("csv_url"):
     return prof["csv_url"].strip()
-  return ""
+  return (DEFAULT_CSV_URL or "").strip()
 
 
 def send_whatsapp_auto(msg):
@@ -1668,7 +1668,7 @@ else:
         except Exception as e:
           st.error(f"Error: {e}")
 
-  # --- AI CHAT (Zero 'Type' KeyError + Full App Context + Daily Math + Clear Voice + Single Confirmation) ---
+  # --- AI CHAT ---
   elif page == "🤖 AI Chat":
     st.title("🤖 AI Agent & Assistant")
 
