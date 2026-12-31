@@ -120,6 +120,14 @@ st.markdown(
         border-radius: 12px !important;
         font-weight: 800 !important;
     }}
+    div[data-baseweb="tab-list"] {{
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+    }}
+    button[data-baseweb="tab"] {{
+        font-size: 12px !important;
+        padding: 6px 10px !important;
+    }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -181,7 +189,7 @@ m3.metric("ലക്ഷ്യങ്ങൾ", f"{done_goals}/{len(goals)}")
 m4.metric("ഡയറി ചെലവ്", f"₹{total_spend:,.0f}")
 
 tab_write, tab_view, tab_insights, tab_goals, tab_settings = st.tabs(
-    ["✍️ എഴുതുക", "📚 കലണ്ടർ/ചരിത്രം", "📈 Insights", "🎯 ലക്ഷ്യങ്ങൾ", "⚙️ PIN & Backup"]
+    ["✍️ എഴുത്ത്", "📚 ചരിത്രം", "📈 ഗ്രാഫ്", "🎯 ലക്ഷ്യങ്ങൾ", "⚙️ സെറ്റിംഗ്സ്"]
 )
 
 # --- TAB 1: WRITE ---
@@ -205,7 +213,13 @@ with tab_write:
     )
     if voice_txt:
       st.session_state[f"draft_notes_{date_key}"] = (
-          (st.session_state.get(f"draft_notes_{date_key}", existing.get("notes", "")) + " " + voice_txt).strip()
+          (
+              st.session_state.get(
+                  f"draft_notes_{date_key}", existing.get("notes", "")
+              )
+              + " "
+              + voice_txt
+          ).strip()
       )
 
   default_notes = st.session_state.get(
@@ -215,27 +229,50 @@ with tab_write:
   with st.form(f"form_{date_key}"):
     c_loc, c_mood = st.columns(2)
     locs = ["ദുബായ്", "മാഹി", "യാത്രയിൽ", "മറ്റുള്ളവ"]
-    moods = ["😊 സന്തോഷം", "🔥 ഫോക്കസ്ഡ്", "😌 ശാന്തം", "😓 ക്ഷീണം", "🤔 ചിന്തയിൽ"]
+    moods = [
+        "😊 സന്തോഷം",
+        "🔥 ഫോക്കസ്ഡ്",
+        "😌 ശാന്തം",
+        "😓 ക്ഷീണം",
+        "🤔 ചിന്തയിൽ",
+    ]
 
     location = c_loc.selectbox(
-        "സ്ഥലം", locs, index=locs.index(existing["location"]) if existing.get("location") in locs else 0
+        "സ്ഥലം",
+        locs,
+        index=locs.index(existing["location"])
+        if existing.get("location") in locs
+        else 0,
     )
     mood = c_mood.selectbox(
-        "മൂഡ്", moods, index=moods.index(existing["mood"]) if existing.get("mood") in moods else 0
+        "മൂഡ്",
+        moods,
+        index=moods.index(existing["mood"])
+        if existing.get("mood") in moods
+        else 0,
     )
 
-    headline = st.text_input("ഇന്നത്തെ പ്രധാന കാര്യം", value=existing.get("headline", ""))
+    headline = st.text_input(
+        "ഇന്നത്തെ പ്രധാന കാര്യം", value=existing.get("headline", "")
+    )
     notes = st.text_area("ഡയറി കുറിപ്പ്", value=default_notes, height=190)
 
     c_amt, c_note = st.columns([1, 2])
     spend_amt = c_amt.number_input(
-        "ഇന്നത്തെ ചെലവ് (₹)", min_value=0.0, step=10.0, value=float(existing.get("spend_amt", 0) or 0)
+        "ഇന്നത്തെ ചെലവ് (₹)",
+        min_value=0.0,
+        step=10.0,
+        value=float(existing.get("spend_amt", 0) or 0),
     )
-    money_note = c_note.text_input("ട്രേഡിംഗ് / SIP / പണം കുറിപ്പ്", value=existing.get("money_note", ""))
+    money_note = c_note.text_input(
+        "ട്രേഡിംഗ് / SIP / പണം കുറിപ്പ്", value=existing.get("money_note", "")
+    )
     tomorrow = st.text_input("നാളത്തേക്ക്", value=existing.get("tomorrow", ""))
 
     col_s, col_d = st.columns([3, 1])
-    save_btn = col_s.form_submit_button("💾 സേവ് ചെയ്യുക", use_container_width=True)
+    save_btn = col_s.form_submit_button(
+        "💾 സേവ് ചെയ്യുക", use_container_width=True
+    )
     del_btn = col_d.form_submit_button("🗑️ ഡിലീറ്റ്", use_container_width=True)
 
   if save_btn:
@@ -291,9 +328,12 @@ with tab_view:
       blob = " ".join(str(x) for x in it.values()).lower()
       if q and q not in blob:
         continue
-      st.caption(f"**{k}** ({it.get('mood','')}) — {it.get('headline') or it.get('notes','')[:70]}")
+      st.caption(
+          f"**{k}** ({it.get('mood','')}) —"
+          f" {it.get('headline') or it.get('notes','')[:70]}"
+      )
   else:
-    st.info("ഇതുവരെ എൻട്രികൾ ഇല്ല. 'എഴുതുക' ടാബിൽ നിന്ന് തുടങ്ങുക.")
+    st.info("ഇതുവരെ എൻട്രികൾ ഇല്ല. 'എഴുത്ത്' ടാബിൽ നിന്ന് തുടങ്ങുക.")
 
 # --- TAB 3: INSIGHTS ---
 with tab_insights:
@@ -313,7 +353,9 @@ with tab_insights:
     )
     if df_i["Spend"].sum() > 0:
       st.plotly_chart(
-          px.bar(df_i, x="Date", y="Spend", title="ദിവസേനയുള്ള ഡയറി ചെലവ് (₹)"),
+          px.bar(
+              df_i, x="Date", y="Spend", title="ദിവസേനയുള്ള ഡയറി ചെലവ് (₹)"
+          ),
           use_container_width=True,
       )
   else:
@@ -336,8 +378,13 @@ with tab_goals:
 
   with st.form("new_goal"):
     g_txt = st.text_input("പുതിയ ലക്ഷ്യം")
-    g_cat = st.selectbox("വിഭാഗം", ["ജോലി", "പഠനം", "സാമ്പത്തികം", "കുടുംബം", "ആരോഗ്യം"])
-    if st.form_submit_button("➕ ചേർക്കുക", use_container_width=True) and g_txt.strip():
+    g_cat = st.selectbox(
+        "വിഭാഗം", ["ജോലി", "പഠനം", "സാമ്പത്തികം", "കുടുംബം", "ആരോഗ്യം"]
+    )
+    if (
+        st.form_submit_button("➕ ചേർക്കുക", use_container_width=True)
+        and g_txt.strip()
+    ):
       goals.append({"text": g_txt.strip(), "category": g_cat, "done": False})
       save_json(GOALS_FILE, goals)
       st.rerun()
@@ -345,7 +392,9 @@ with tab_goals:
 # --- TAB 5: PIN & BACKUP ---
 with tab_settings:
   st.subheader("🔒 PIN ലോക്ക് സെറ്റ് ചെയ്യുക")
-  new_pin = st.text_input("പുതിയ PIN (ഒഴിവാക്കാൻ ശൂന്യമായി ഇടുക)", type="password")
+  new_pin = st.text_input(
+      "പുതിയ PIN (ഒഴിവാക്കാൻ ശൂന്യമായി ഇടുക)", type="password"
+  )
   if st.button("PIN സേവ് ചെയ്യുക", use_container_width=True):
     cfg["pin_hash"] = hash_pin(new_pin) if new_pin.strip() else ""
     save_json(CONFIG_FILE, cfg)
@@ -353,7 +402,9 @@ with tab_settings:
 
   st.markdown("---")
   st.subheader("💾 ബാക്കപ്പ് & Restore")
-  backup_payload = json.dumps({"entries": entries, "goals": goals}, ensure_ascii=False, indent=2)
+  backup_payload = json.dumps(
+      {"entries": entries, "goals": goals}, ensure_ascii=False, indent=2
+  )
   st.download_button(
       "⬇️ JSON ബാക്കപ്പ് ഡൗൺലോഡ്",
       data=backup_payload.encode("utf-8"),
