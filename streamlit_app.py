@@ -38,11 +38,20 @@ RESEND_API_KEY = st.secrets.get("RESEND_API_KEY", "")
 OTP_FROM_EMAIL = st.secrets.get("OTP_FROM_EMAIL", "onboarding@resend.dev")
 BREVO_API_KEY = st.secrets.get("BREVO_API_KEY", "")
 BREVO_SENDER_EMAIL = st.secrets.get("BREVO_SENDER_EMAIL", "")
+
+# Direct fixed Google Sheet link (From Responses)
+DEFAULT_SHEET_EDIT_URL = (
+    "https://docs.google.com/spreadsheets/d/1IU71cNFKDY3gYD0wWqFaT3pEqv7_ipXW2rbc5ipm3ME/edit?usp=drivesdk"
+)
+DEFAULT_SHEET_CSV_EXPORT = (
+    "https://docs.google.com/spreadsheets/d/1IU71cNFKDY3gYD0wWqFaT3pEqv7_ipXW2rbc5ipm3ME/export?format=csv&gid=0"
+)
 DEFAULT_WEB_APP_URL = st.secrets.get(
     "SHEET_WEB_APP_URL", st.secrets.get("GOOGLE_SHEET_WEB_APP_URL", "")
 )
 DEFAULT_CSV_URL = st.secrets.get(
-    "SHEET_CSV_URL", st.secrets.get("GOOGLE_SHEET_CSV_URL", "")
+    "SHEET_CSV_URL",
+    st.secrets.get("GOOGLE_SHEET_CSV_URL", DEFAULT_SHEET_CSV_EXPORT),
 )
 DB_FILE = "paichi_users_v2.db"
 
@@ -64,7 +73,7 @@ def init_db():
             password_hash TEXT NOT NULL,
             sheet_url TEXT DEFAULT '',
             csv_url TEXT DEFAULT '',
-            links_locked INTEGER DEFAULT 0,
+            links_locked INTEGER DEFAULT 1,
             account_locked INTEGER DEFAULT 1
         )
     """)
@@ -75,7 +84,7 @@ def init_db():
   if "csv_url" not in existing_cols:
     c.execute("ALTER TABLE users ADD COLUMN csv_url TEXT DEFAULT ''")
   if "links_locked" not in existing_cols:
-    c.execute("ALTER TABLE users ADD COLUMN links_locked INTEGER DEFAULT 0")
+    c.execute("ALTER TABLE users ADD COLUMN links_locked INTEGER DEFAULT 1")
   if "account_locked" not in existing_cols:
     c.execute("ALTER TABLE users ADD COLUMN account_locked INTEGER DEFAULT 1")
   conn.commit()
@@ -126,25 +135,22 @@ def db_get_user(username: str):
   secrets_users = load_secrets_users()
   s_rec = secrets_users.get(u)
   if isinstance(s_rec, dict) and s_rec.get("password_hash"):
-    sheet_val = (s_rec.get("sheet_url") or "").strip()
-    csv_val = (s_rec.get("csv_url") or "").strip()
-    locked_val = (
-        1 if (sheet_val or csv_val or s_rec.get("links_locked")) else 0
-    )
+    sheet_val = (DEFAULT_WEB_APP_URL or s_rec.get("sheet_url") or "").strip()
+    csv_val = (DEFAULT_CSV_URL or s_rec.get("csv_url") or "").strip()
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
         """
             INSERT INTO users (username, password_hash, sheet_url, csv_url, links_locked, account_locked)
-            VALUES (?, ?, ?, ?, ?, 1)
+            VALUES (?, ?, ?, ?, 1, 1)
             ON CONFLICT(username) DO UPDATE SET
                 password_hash = excluded.password_hash,
-                sheet_url = CASE WHEN users.sheet_url != '' THEN users.sheet_url ELSE excluded.sheet_url END,
-                csv_url = CASE WHEN users.csv_url != '' THEN users.csv_url ELSE excluded.csv_url END,
-                links_locked = CASE WHEN users.links_locked = 1 OR excluded.links_locked = 1 THEN 1 ELSE 0 END,
+                sheet_url = excluded.sheet_url,
+                csv_url = excluded.csv_url,
+                links_locked = 1,
                 account_locked = 1
             """,
-        (u, s_rec.get("password_hash", ""), sheet_val, csv_val, locked_val),
+        (u, s_rec.get("password_hash", ""), sheet_val, csv_val),
     )
     conn.commit()
     c.execute(
@@ -155,15 +161,12 @@ def db_get_user(username: str):
     row = c.fetchone()
     conn.close()
     if row:
-      s_url_db = row[2] or ""
-      c_url_db = row[3] or ""
-      is_locked = 1 if (s_url_db or c_url_db or int(row[4] or 0) == 1) else 0
       return {
           "username": row[0],
           "password_hash": row[1],
-          "sheet_url": s_url_db,
-          "csv_url": c_url_db,
-          "links_locked": is_locked,
+          "sheet_url": row[2] or sheet_val,
+          "csv_url": row[3] or csv_val,
+          "links_locked": 1,
           "account_locked": int(row[5] if row[5] is not None else 1),
       }
 
@@ -177,15 +180,12 @@ def db_get_user(username: str):
   row = c.fetchone()
   conn.close()
   if row:
-    s_url_db = row[2] or ""
-    c_url_db = row[3] or ""
-    is_locked = 1 if (s_url_db or c_url_db or int(row[4] or 0) == 1) else 0
     return {
         "username": row[0],
         "password_hash": row[1],
-        "sheet_url": s_url_db,
-        "csv_url": c_url_db,
-        "links_locked": is_locked,
+        "sheet_url": row[2] or (DEFAULT_WEB_APP_URL or "").strip(),
+        "csv_url": row[3] or (DEFAULT_CSV_URL or "").strip(),
+        "links_locked": 1,
         "account_locked": int(row[5] if row[5] is not None else 1),
     }
   return None
@@ -201,15 +201,14 @@ def db_create_user(
         "This Google/email account is already registered and locked."
     )
   pwd_hash = hash_password(password)
-  s_url = (sheet_url or "").strip()
-  c_url = (csv_url or "").strip()
-  locked_flag = 1 if (s_url or c_url) else 0
+  s_url = (sheet_url or DEFAULT_WEB_APP_URL or "").strip()
+  c_url = (csv_url or DEFAULT_CSV_URL or "").strip()
   conn = sqlite3.connect(DB_FILE)
   c = conn.cursor()
   c.execute(
       "INSERT INTO users (username, password_hash, sheet_url, csv_url,"
-      " links_locked, account_locked) VALUES (?, ?, ?, ?, ?, 1)",
-      (u, pwd_hash, s_url, c_url, locked_flag),
+      " links_locked, account_locked) VALUES (?, ?, ?, ?, 1, 1)",
+      (u, pwd_hash, s_url, c_url),
   )
   conn.commit()
   conn.close()
@@ -218,42 +217,10 @@ def db_create_user(
           "password_hash": pwd_hash,
           "sheet_url": s_url,
           "csv_url": c_url,
-          "links_locked": bool(locked_flag),
+          "links_locked": True,
           "account_locked": True,
       }
   }
-
-
-def db_bind_links_once(
-    username: str, sheet_url: str = "", csv_url: str = ""
-):
-  init_db()
-  u = username.strip().lower()
-  existing = db_get_user(u)
-  if not existing:
-    return False, "Account not found."
-  if (
-      existing.get("links_locked") == 1
-      or existing.get("sheet_url")
-      or existing.get("csv_url")
-  ):
-    return False, "Links are already submitted and permanently locked."
-
-  s_url = (sheet_url or "").strip()
-  c_url = (csv_url or "").strip()
-  if not s_url and not c_url:
-    return False, "Enter at least one link (Web App URL or CSV URL)."
-
-  conn = sqlite3.connect(DB_FILE)
-  c = conn.cursor()
-  c.execute(
-      "UPDATE users SET sheet_url = ?, csv_url = ?, links_locked = 1 WHERE"
-      " username = ?",
-      (s_url, c_url, u),
-  )
-  conn.commit()
-  conn.close()
-  return True, "Links submitted and permanently locked."
 
 
 def db_update_password(username: str, new_password: str):
@@ -743,17 +710,11 @@ def build_full_financial_context(
 
 
 def get_active_web_app_url() -> str:
-  prof = db_get_user(st.session_state.get("user", ""))
-  if prof and prof.get("sheet_url"):
-    return prof["sheet_url"].strip()
   return (DEFAULT_WEB_APP_URL or "").strip()
 
 
 def get_active_csv_url() -> str:
-  prof = db_get_user(st.session_state.get("user", ""))
-  if prof and prof.get("csv_url"):
-    return prof["csv_url"].strip()
-  return (DEFAULT_CSV_URL or "").strip()
+  return (DEFAULT_CSV_URL or DEFAULT_SHEET_CSV_EXPORT).strip()
 
 
 def send_whatsapp_auto(msg):
@@ -782,9 +743,7 @@ def parse_mixed_dates(date_series):
 @st.cache_data(ttl=5)
 def load_data(active_csv_url="", cache_buster=0):
   try:
-    target_csv = (active_csv_url or "").strip()
-    if not target_csv:
-      return pd.DataFrame(columns=["Date", "Item", "Debit", "Credit"])
+    target_csv = (active_csv_url or DEFAULT_SHEET_CSV_EXPORT).strip()
     sep = "&" if "?" in target_csv else "?"
     df = pd.read_csv(
         f"{target_csv}{sep}r={random.randint(1,999999)}_{cache_buster}"
@@ -801,11 +760,7 @@ def load_data(active_csv_url="", cache_buster=0):
 @st.cache_data(ttl=5)
 def load_debts_data(active_csv_url="", cache_buster=0):
   try:
-    target_csv = (active_csv_url or "").strip()
-    if not target_csv:
-      return pd.DataFrame(
-          columns=["ID", "Name", "Type", "Amount", "Date", "Status", "Sender"]
-      )
+    target_csv = (active_csv_url or DEFAULT_SHEET_CSV_EXPORT).strip()
     sep = "&" if "?" in target_csv else "?"
     df = pd.read_csv(
         f"{target_csv}{sep}r={random.randint(1,999999)}_{cache_buster}"
@@ -1137,7 +1092,6 @@ if not st.session_state.auth:
     st.markdown("</div>", unsafe_allow_html=True)
 
 else:
-  user_profile = db_get_user(st.session_state.user) or {}
   active_csv = get_active_csv_url()
   df = load_data(active_csv)
   t_in, t_out = (
@@ -1146,37 +1100,6 @@ else:
   bal = t_in - t_out
 
   st.sidebar.caption(f"👤 {format_display_name(st.session_state.user)}")
-
-  with st.sidebar.expander("🔗 Link Sheet (One-Time)"):
-    has_locked_links = (
-        user_profile.get("links_locked") == 1
-        or bool((user_profile.get("sheet_url") or "").strip())
-        or bool((user_profile.get("csv_url") or "").strip())
-    )
-    if has_locked_links:
-      st.info("🔒 Sheet links are already submitted and permanently locked.")
-    else:
-      sb_sheet = st.text_input(
-          "Sheet Web App Link",
-          key="sb_sheet_url",
-          placeholder="https://script.google.com/macros/s/.../exec",
-      ).strip()
-      sb_csv = st.text_input(
-          "Sheet CSV Link",
-          key="sb_csv_url",
-          placeholder="https://docs.google.com/spreadsheets/d/.../export?format=csv",
-      ).strip()
-      if st.button("SUBMIT LINK ONCE 🔒", key="btn_sb_link_once"):
-        ok_l, msg_l = db_bind_links_once(
-            st.session_state.user, sb_sheet, sb_csv
-        )
-        if ok_l:
-          refresh_user_sheet_cache()
-          st.success(f"✅ {msg_l}")
-          time.sleep(1)
-          st.rerun()
-        else:
-          st.error(f"❌ {msg_l}")
 
   with st.sidebar.expander("⚙️ Settings"):
     if st.button("🔄 Sync Data"):
